@@ -1,0 +1,27 @@
+[package]
+name = "astmora-p2p"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "On-demand zero-TUN PeerLink transport: Noise IK E2EE, stateless relay head-start, P2P path migration, STUN, and KCP+yamux stream multiplexing"
+
+[dependencies]
+astmora-identity = { path = "../identity" }
+blake3.workspace = true
+bytes.workspace = true
+chacha20poly1305.workspace = true
+ciborium.workspace = true
+futures-util.workspace = true
+kcp.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+socket2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+x25519-dalek.workspace = true
+yamux.workspace = true
+zeroize.workspace = true

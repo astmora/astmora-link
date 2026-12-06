@@ -1,0 +1,8 @@
+{
+  "name": "entry",
+  "version": "0.1.9",
+  "description": "MoraLink HarmonyOS NEXT Console & VPN Entry Module",
+  "dependencies": {
+    "libastmora_ohos.so": "file:./src/main/cpp/types/libastmora_ohos"
+  }
+}

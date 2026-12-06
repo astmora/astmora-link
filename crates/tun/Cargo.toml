@@ -1,0 +1,17 @@
+[package]
+name = "astmora-tun"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Optional system TUN driver, zero-trust L3/L4 ingress firewall, on-demand first-packet router, and unified 4-platform RoutePlanner for Astmora Link"
+
+[dependencies]
+astmora-identity = { path = "../identity" }
+astmora-p2p = { path = "../p2p" }
+libc.workspace = true
+serde.workspace = true
+smoltcp = { version = "0.14", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "socket-tcp"] }
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true

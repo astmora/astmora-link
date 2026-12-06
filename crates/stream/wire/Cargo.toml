@@ -1,0 +1,12 @@
+[package]
+name = "wire"
+version.workspace = true
+edition = "2021"
+license.workspace = true
+
+[dependencies]
+aes-gcm = { workspace = true }
+reed-solomon-erasure = { workspace = true }
+thiserror = { workspace = true }
+rand = "0.8"
+serde = { workspace = true }

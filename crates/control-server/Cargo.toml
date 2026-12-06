@@ -1,0 +1,42 @@
+[package]
+name = "astmora-control-server"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Personal control-plane storage, asset catalog, interconnect ACL engine, HTTP/WS server, and Ed25519 ticket issuer for Astmora Link"
+
+[features]
+default = ["ops", "gateway"]
+ops = ["dep:astmora-ops"]
+gateway = ["dep:astmora-gateway"]
+
+[dependencies]
+aes-gcm.workspace = true
+argon2.workspace = true
+astmora-control-proto = { path = "../control-proto" }
+astmora-gateway = { path = "../gateway", optional = true }
+astmora-identity = { path = "../identity" }
+astmora-ops = { path = "../ops", optional = true }
+astmora-p2p = { path = "../p2p" }
+axum.workspace = true
+base64.workspace = true
+blake3.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+mime_guess.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+uuid.workspace = true

@@ -1,0 +1,35 @@
+[package]
+name = "astmora-mobile-bridge"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Unified panic-safe C-ABI static/shared library for Android JNI and HarmonyOS NEXT N-API (ai.astmora.moralink)"
+
+[lib]
+name = "astmora_mobile_bridge"
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+astmora-control-proto = { path = "../control-proto" }
+astmora-identity = { path = "../identity" }
+astmora-netcap = { path = "../netcap" }
+astmora-node-core = { path = "../node-core" }
+astmora-p2p = { path = "../p2p" }
+astmora-tun = { path = "../tun" }
+metrics = { path = "../stream/metrics" }
+session = { path = "../stream/session" }
+wire = { path = "../stream/wire" }
+axum.workspace = true
+mime_guess.workspace = true
+reqwest.workspace = true
+rust-embed.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+futures-util.workspace = true
+tokio-tungstenite.workspace = true

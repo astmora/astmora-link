@@ -1,0 +1,51 @@
+[package]
+name = "moralink-console"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "MoraLink Console (Web UI server, Desktop GUI launcher, and native GPU remote viewer — sole owner of embedded web/dist)"
+
+[[bin]]
+name = "moralink-console"
+path = "src/main.rs"
+
+[features]
+default = ["viewer", "desktop-window"]
+viewer = ["dep:session", "dep:stream-viewer"]
+desktop-window = ["dep:webview2-com", "dep:windows", "dep:windows-core"]
+
+[dependencies]
+astmora-identity = { path = "../../crates/identity" }
+astmora-node-core = { path = "../../crates/node-core", features = ["web-console"] }
+axum = { workspace = true, features = ["ws"] }
+clap.workspace = true
+futures-util.workspace = true
+reqwest = { workspace = true, features = ["stream"] }
+serde.workspace = true
+serde_json.workspace = true
+session = { path = "../../crates/stream/session", optional = true }
+stream-viewer = { path = "../../crates/stream/viewer", optional = true }
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+webview2-com = { version = "0.39.1", optional = true }
+windows = { version = "=0.62.2", optional = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = { version = "=0.62.2", optional = true }

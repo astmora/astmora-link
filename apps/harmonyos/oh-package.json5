@@ -1,0 +1,7 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "moralink",
+  "version": "0.1.9",
+  "description": "MoraLink HarmonyOS NEXT Console & VPN Client (ai.astmora.moralink)",
+  "dependencies": {}
+}

@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "MoraLink 零信任 P2P 互联与控制台鸿蒙端"
+    },
+    {
+      "name": "entry_ability_desc",
+      "value": "MoraLink 鸿蒙主控与节点入口"
+    },
+    {
+      "name": "entry_ability_label",
+      "value": "MoraLink"
+    }
+  ]
+}

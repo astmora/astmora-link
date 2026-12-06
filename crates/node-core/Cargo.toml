@@ -1,0 +1,59 @@
+[package]
+name = "astmora-node-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Unified Node/Agent/Connector runtime and Controller session client for Astmora Link"
+
+[features]
+default = []
+ctl-cli = ["dep:clap"]
+web-console = ["dep:rust-embed"]
+local-ops = ["dep:astmora-ops"]
+
+[dependencies]
+astmora-acp = { path = "../acp" }
+astmora-control-proto = { path = "../control-proto" }
+astmora-identity = { path = "../identity" }
+astmora-netcap = { path = "../netcap" }
+astmora-ops = { path = "../ops", optional = true }
+astmora-p2p = { path = "../p2p" }
+astmora-tun = { path = "../tun" }
+metrics = { path = "../stream/metrics" }
+session = { path = "../stream/session" }
+wire = { path = "../stream/wire" }
+argon2.workspace = true
+axum.workspace = true
+base64.workspace = true
+bytes.workspace = true
+clap = { workspace = true, optional = true }
+ed25519-dalek.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util = { workspace = true, features = ["service"] }
+mime_guess.workspace = true
+rand.workspace = true
+reqwest = { workspace = true, features = ["stream"] }
+ring.workspace = true
+rust-embed = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+socket2.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winmedia = { path = "../stream/winmedia" }
+
+[dev-dependencies]
+astmora-control-server = { path = "../control-server" }

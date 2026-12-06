@@ -1,0 +1,22 @@
+[package]
+name = "astmora-identity"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Cryptographic device identity, VM clone detection, capability tickets, and dual-lock policy engine for Astmora Link"
+
+[dependencies]
+base64.workspace = true
+blake3.workspace = true
+ciborium.workspace = true
+ed25519-dalek.workspace = true
+hex.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+x25519-dalek.workspace = true
+zeroize.workspace = true

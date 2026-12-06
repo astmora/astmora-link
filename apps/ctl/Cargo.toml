@@ -1,0 +1,21 @@
+[package]
+name = "linkctl"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Unified multi-asset Console / Controller CLI and AI NDJSON REPL for MoraLink"
+
+[[bin]]
+name = "linkctl"
+path = "src/main.rs"
+
+[dependencies]
+astmora-control-proto = { path = "../../crates/control-proto" }
+astmora-identity = { path = "../../crates/identity" }
+astmora-node-core = { path = "../../crates/node-core", features = ["ctl-cli", "local-ops"] }
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing-subscriber.workspace = true

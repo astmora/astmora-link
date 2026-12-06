@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#121417" />
+    <link rel="icon" type="image/png" sizes="256x256" href="./assets/icons/icon-256.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./assets/icons/icon-192.png" />
+    <link rel="icon" type="image/png" sizes="128x128" href="./assets/icons/icon-128.png" />
+    <link rel="icon" type="image/png" sizes="64x64" href="./assets/icons/icon-64.png" />
+    <link rel="icon" type="image/png" sizes="48x48" href="./assets/icons/icon-48.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./assets/icons/icon-32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="./assets/icons/icon-16.png" />
+    <link rel="icon" type="image/x-icon" href="./favicon.ico" />
+    <link rel="apple-touch-icon" sizes="192x192" href="./assets/icons/icon-192.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <title>MoraLink · 个人资产主控台</title>
+    <script>
+      (function () {
+        try {
+          var m = localStorage.getItem('moralink.themeMode') || 'dark';
+          var c = localStorage.getItem('moralink.themeColor') || 'mora';
+          var r = document.documentElement;
+          if (m === 'dark') r.classList.add('dark');
+          if (c && c !== 'mora') r.setAttribute('data-theme', c);
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', m === 'dark' ? '#121417' : '#eceef0');
+        } catch (e) {
+          document.documentElement.classList.add('dark');
+        }
+      })();
+    </script>
+  </head>
+  <body class="h-full overflow-hidden bg-background font-sans text-foreground antialiased selection:bg-primary/20">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,10 @@
+{
+  "app": {
+    "bundleName": "ai.astmora.moralink",
+    "vendor": "Astmora",
+    "versionCode": 41,
+    "versionName": "0.1.38",
+    "icon": "$media:app_icon",
+    "label": "$string:app_name"
+  }
+}

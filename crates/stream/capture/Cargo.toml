@@ -1,0 +1,23 @@
+[package]
+name = "capture"
+version.workspace = true
+edition = "2021"
+license.workspace = true
+build = "build.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+libc = "0.2"
+media = { path = "../media" }
+metrics = { path = "../metrics" }
+session = { path = "../session" }
+wire = { path = "../wire" }
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+memmap2 = "0.9"
+rustix = { version = "0.38", features = ["shm", "mm", "event"] }
+zbus = "5"
+
+[build-dependencies]
+cc = { workspace = true }
+pkg-config = { workspace = true }

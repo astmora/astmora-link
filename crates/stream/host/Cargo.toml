@@ -1,0 +1,21 @@
+[package]
+name = "stream-host"
+version.workspace = true
+edition = "2021"
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true }
+media = { path = "../media" }
+metrics = { path = "../metrics" }
+session = { path = "../session" }
+wire = { path = "../wire" }
+mdns-sd = { version = "0.21", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+capture = { path = "../capture" }
+vaapi = { path = "../vaapi" }
+
+[target.'cfg(windows)'.dependencies]
+winmedia = { path = "../winmedia" }

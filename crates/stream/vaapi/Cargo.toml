@@ -1,0 +1,17 @@
+[package]
+name = "vaapi"
+version.workspace = true
+edition = "2021"
+license.workspace = true
+build = "build.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+media = { path = "../media" }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[build-dependencies]
+cc = { workspace = true }
+pkg-config = { workspace = true }

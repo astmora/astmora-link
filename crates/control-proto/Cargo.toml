@@ -1,0 +1,13 @@
+[package]
+name = "astmora-control-proto"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Control-plane signaling, unified personal asset catalog, interconnect rules, and Action RPC contracts for Astmora Link"
+
+[dependencies]
+astmora-identity = { path = "../identity" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

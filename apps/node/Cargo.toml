@@ -1,0 +1,57 @@
+[package]
+name = "astmora-node"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "MoraLink Node daemon (P2P mesh, TUN/exit/subnet routing, port forwards, remote ops agent, and optional real-time capture host — zero Web UI or GPU viewer)"
+
+[[bin]]
+name = "moralink-node"
+path = "src/main.rs"
+
+[features]
+default = ["host-stream", "local-ops"]
+host-stream = ["dep:session", "dep:stream-host"]
+local-ops = ["astmora-node-core/local-ops"]
+stream = ["host-stream"]
+
+[dependencies]
+astmora-control-proto = { path = "../../crates/control-proto" }
+astmora-identity = { path = "../../crates/identity" }
+astmora-node-core = { path = "../../crates/node-core", features = ["ctl-cli"] }
+astmora-tun = { path = "../../crates/tun" }
+axum.workspace = true
+clap.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+session = { path = "../../crates/stream/session", optional = true }
+stream-host = { path = "../../crates/stream/host", optional = true }
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "=0.62.2"

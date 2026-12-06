@@ -1,0 +1,291 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("./fonts/inter-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D1, U+02DE, U+02DF, U+02E5-02FF,
+    U+0300-036F, U+1E00-1EFF, U+2020-2022, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("./fonts/inter-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304,
+    U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@layer base {
+  /* Native Desktop layered surface system (Light: crisp macOS/Fluent porcelain) */
+  :root {
+    color-scheme: light;
+    --background: 0.985 0.002 252;
+    --foreground: 0.165 0.006 252;
+    --chrome: 0.948 0.004 252;
+    --sidebar: 0.962 0.003 252;
+    --statusbar: 0.942 0.004 252;
+    --card: 1 0 0;
+    --card-foreground: 0.165 0.006 252;
+    --popover: 1 0 0;
+    --popover-foreground: 0.165 0.006 252;
+    --primary: 0.49 0.135 252;
+    --primary-foreground: 0.99 0 0;
+    --secondary: 0.945 0.004 252;
+    --secondary-foreground: 0.22 0.006 252;
+    --muted: 0.952 0.004 252;
+    --muted-foreground: 0.47 0.008 252;
+    --accent: 0.922 0.006 252;
+    --accent-foreground: 0.155 0.006 252;
+    --destructive: 0.54 0.18 25;
+    --destructive-foreground: 0.99 0 0;
+    --border: 0.892 0.005 252;
+    --input: 0.872 0.005 252;
+    --ring: 0.49 0.135 252;
+    --radius: 0.4375rem;
+  }
+
+  /* Native Desktop 5-tier Graphite Dark elevation (chrome #121417 < sidebar #16171a < workspace #1a1c1f < card #202327 < popover #25272b) */
+  .dark {
+    color-scheme: dark;
+    --background: 0.224 0.007 260;
+    --foreground: 0.942 0.004 260;
+    --chrome: 0.190 0.006 260;
+    --sidebar: 0.206 0.006 260;
+    --statusbar: 0.178 0.006 260;
+    --card: 0.254 0.008 260;
+    --card-foreground: 0.942 0.004 260;
+    --popover: 0.272 0.008 260;
+    --popover-foreground: 0.952 0.004 260;
+    --primary: 0.64 0.135 252;
+    --primary-foreground: 0.99 0 0;
+    --secondary: 0.295 0.008 260;
+    --secondary-foreground: 0.93 0.004 260;
+    --muted: 0.282 0.008 260;
+    --muted-foreground: 0.675 0.008 260;
+    --accent: 0.315 0.010 260;
+    --accent-foreground: 0.968 0.004 260;
+    --destructive: 0.59 0.17 24;
+    --destructive-foreground: 0.99 0 0;
+    --border: 0.335 0.010 260;
+    --input: 0.360 0.010 260;
+    --ring: 0.64 0.135 252;
+  }
+
+  /* Optional theme accent overrides (default is Sapphire Blue) */
+  [data-theme="zinc"] {
+    --primary: 0.21 0.006 285;
+    --primary-foreground: 0.985 0 0;
+    --ring: 0.21 0.006 285;
+  }
+  .dark[data-theme="zinc"] {
+    --primary: 0.92 0.004 286;
+    --primary-foreground: 0.18 0.006 285;
+    --ring: 0.72 0.006 286;
+  }
+
+  [data-theme="violet"] {
+    --primary: 0.54 0.21 290;
+    --primary-foreground: 0.99 0 0;
+    --ring: 0.54 0.21 290;
+  }
+  .dark[data-theme="violet"] {
+    --primary: 0.65 0.18 290;
+    --primary-foreground: 0.99 0 0;
+    --ring: 0.65 0.18 290;
+  }
+
+  [data-theme="green"] {
+    --primary: 0.55 0.15 152;
+    --primary-foreground: 0.99 0 0;
+    --ring: 0.55 0.15 152;
+  }
+  .dark[data-theme="green"] {
+    --primary: 0.66 0.15 152;
+    --primary-foreground: 0.14 0.03 152;
+    --ring: 0.66 0.15 152;
+  }
+
+  [data-theme="orange"] {
+    --primary: 0.62 0.18 44;
+    --primary-foreground: 0.99 0 0;
+    --ring: 0.62 0.18 44;
+  }
+  .dark[data-theme="orange"] {
+    --primary: 0.68 0.17 44;
+    --primary-foreground: 0.16 0.03 44;
+    --ring: 0.68 0.17 44;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+  }
+
+  body {
+    @apply bg-background font-sans text-foreground;
+    font-feature-settings: "rlig" 1, "calt" 1;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
+  }
+
+  /* Restore crisp text selection only on editable/copyable content surfaces */
+  input,
+  textarea,
+  [contenteditable="true"],
+  pre,
+  code,
+  .xterm,
+  .xterm *,
+  .selectable,
+  [data-selectable="true"] {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  img,
+  svg {
+    -webkit-user-drag: none;
+  }
+
+  /* Native desktop cursor discipline: buttons/tabs/menus use default OS arrow; only real links use hand pointer */
+  button,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  [role="option"],
+  label {
+    cursor: default;
+    touch-action: manipulation;
+  }
+
+  a[href] {
+    cursor: pointer;
+  }
+
+  td,
+  th,
+  kbd {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Native modal, popover & sheet motion */
+@keyframes nativeBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes nativeDialogIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes nativeMenuIn {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-native-backdrop {
+  animation: nativeBackdropIn 130ms ease-out both;
+}
+
+.animate-native-dialog {
+  animation: nativeDialogIn 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-native-menu {
+  animation: nativeMenuIn 110ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Mobile sheet entrance & hidden horizontal chip scrollbars */
+@keyframes mobileSheetUp {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-mobile-sheet {
+  animation: mobileSheetUp 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Native Desktop chrome (non-selectable UI controls, tabular monospace alignment) */
+.desktop-chrome {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.desktop-window-grid {
+  background-image: radial-gradient(oklch(var(--border) / 0.55) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Compact thin scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: oklch(var(--muted-foreground) / 0.32) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: oklch(var(--muted-foreground) / 0.3);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: oklch(var(--muted-foreground) / 0.5);
+}

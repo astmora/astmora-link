@@ -1,0 +1,100 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/acp",
+    "crates/identity",
+    "crates/control-proto",
+    "crates/control-server",
+    "crates/p2p",
+    "crates/tun",
+    "crates/node-core",
+    "crates/mobile-bridge",
+    "crates/netcap",
+    "crates/ops",
+    "crates/gateway",
+    "crates/stream/metrics",
+    "crates/stream/wire",
+    "crates/stream/media",
+    "crates/stream/session",
+    "crates/stream/vaapi",
+    "crates/stream/capture",
+    "crates/stream/winmedia",
+    "crates/stream/presenter-wgpu",
+    "crates/stream/host",
+    "crates/stream/viewer",
+    "apps/server",
+    "apps/node",
+    "apps/console",
+    "apps/ctl",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+authors = ["Astmora <opensource@astmora.ai>"]
+license = "Apache-2.0"
+repository = "https://github.com/astmora/astmora-link"
+homepage = "https://github.com/astmora/astmora-link"
+
+[workspace.dependencies]
+aes-gcm = "0.10"
+anyhow = "1"
+argon2 = "0.5"
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+blake3 = "1"
+bytes = "1"
+cc = "1"
+chacha20poly1305 = "0.10"
+chrono = { version = "0.4", features = ["serde"] }
+ciborium = "0.2"
+clap = { version = "4", features = ["derive", "env"] }
+ed25519-dalek = { version = "2.2", features = ["rand_core", "zeroize"] }
+flate2 = "1"
+futures-util = "0.3"
+hex = "0.4"
+http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "client", "http1", "http2"] }
+hyper-util = { version = "0.1", features = ["tokio", "server-auto", "client-legacy", "http1", "http2"] }
+kcp = "0.5"
+libc = "0.2"
+mime_guess = "2"
+pkg-config = "0.3"
+pollster = "0.4"
+rand = "0.8"
+redis = { version = "0.27.6", default-features = false, features = ["acl", "streams", "geospatial", "script", "keep-alive", "tokio-comp", "tokio-rustls-comp", "tls-rustls-webpki-roots"] }
+reed-solomon-erasure = "6"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+ring = "0.17"
+rusqlite = { version = "0.32", features = ["bundled"] }
+russh = { version = "0.65.4", default-features = false, features = ["ring", "flate2", "rsa"] }
+russh-sftp = "4.0.0"
+rust-embed = "8"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-pemfile = "2"
+rustls-pki-types = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1" }
+socket2 = "0.5"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "mysql", "postgres", "sqlite", "macros", "chrono", "uuid", "rust_decimal"] }
+subtle = "2.6"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+tokio-tungstenite = "0.24"
+tokio-util = { version = "0.7", features = ["compat"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v7"] }
+webpki-roots = "1"
+wgpu = "24"
+winit = "0.30"
+x25519-dalek = { version = "2.0", features = ["static_secrets", "zeroize"] }
+yamux = "0.13"
+zeroize = { version = "1.8", features = ["derive"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

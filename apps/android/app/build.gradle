@@ -1,0 +1,70 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'ai.astmora.moralink'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'ai.astmora.moralink'
+        minSdk 29
+        targetSdk 36
+        versionCode((project.findProperty('versionCode') ?: '18').toInteger())
+        versionName((project.findProperty('versionName') ?: '0.1.15').toString())
+        buildConfigField 'String', 'RELEASES_BASE_URL', "\"${(project.findProperty('releasesBaseUrl') ?: '').toString()}\""
+        buildConfigField 'String', 'RELEASES_APP_SLUG', '"moralink"'
+        buildConfigField 'String', 'RELEASES_SIGNING_PUBKEY', "\"${(project.findProperty('releasesSigningPubkey') ?: '').toString()}\""
+
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    // One unified codebase producing either an integrated all-in-one APK (`full`)
+    // or separated Console-only (`console`) / Node-only (`node`) APKs.
+    flavorDimensions 'role'
+    productFlavors {
+        full {
+            dimension 'role'
+            applicationId 'ai.astmora.moralink'
+            buildConfigField 'String', 'ASTMORA_MODE', '"full"'
+            resValue 'string', 'app_name', 'MoraLink'
+        }
+        console {
+            dimension 'role'
+            applicationId 'ai.astmora.moralink.console'
+            buildConfigField 'String', 'ASTMORA_MODE', '"console"'
+            resValue 'string', 'app_name', 'MoraLink Console'
+        }
+        node {
+            dimension 'role'
+            applicationId 'ai.astmora.moralink.node'
+            buildConfigField 'String', 'ASTMORA_MODE', '"node"'
+            resValue 'string', 'app_name', 'MoraLink Node'
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+
+    packaging {
+        jniLibs {
+            // Mandatory for Android 15+/17 16KB page-size alignment (`pageSizeCompat=0`).
+            useLegacyPackaging = false
+        }
+    }
+}
+
+dependencies {
+    implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'
+    implementation 'dev.rikka.shizuku:api:13.1.5'
+    implementation 'dev.rikka.shizuku:provider:13.1.5'
+    testImplementation 'junit:junit:4.13.2'
+}

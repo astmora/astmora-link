@@ -1,0 +1,22 @@
+[package]
+name = "presenter-wgpu"
+version.workspace = true
+edition = "2021"
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+ab_glyph = "0.2.32"
+media = { path = "../media" }
+winit = { workspace = true }
+wgpu = { workspace = true }
+pollster = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Match wgpu-hal 24's GL handle types; direct EGL DMA-BUF texture binding.
+glow = "=0.16.0"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+vaapi = { path = "../vaapi" }
+# Hardware-benchmark metadata must escape adapter names/device paths as JSON.
+serde_json = { workspace = true }

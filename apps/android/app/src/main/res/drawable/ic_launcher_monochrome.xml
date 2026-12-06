@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path
+        android:pathData="M 43.04,51.53 L 37.74,56.83 A 9.50,9.50 0 0,0 51.17,70.26 L 56.47,64.96"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="6.6" />
+
+    <path
+        android:pathData="M 51.53,43.04 L 56.83,37.74 A 9.50,9.50 0 0,1 70.26,51.17 L 64.96,56.47"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="6.6" />
+
+    <path
+        android:pathData="M 47.64,60.36 L 60.36,47.64"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="6.4" />
+
+    <path android:fillColor="#FFFFFFFF" android:pathData="M 76.69,40.19 Q 76.69,47.99 84.49,47.99 Q 76.69,47.99 76.69,55.79 Q 76.69,47.99 68.89,47.99 Q 76.69,47.99 76.69,40.19 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M 36.00,31.00 Q 36.00,35.50 40.50,35.50 Q 36.00,35.50 36.00,40.00 Q 36.00,35.50 31.50,35.50 Q 36.00,35.50 36.00,31.00 Z" />
+</vector>
