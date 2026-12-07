@@ -37,6 +37,16 @@ Astmora Link connects personal devices (Linux, Windows, macOS, Android, HarmonyO
 
 ## Quick Start
 
+Pick the lane that matches your machine and goal — both converge on the same
+zero-trust mesh and share one asset catalog:
+
+| Lane | Goal | Extra build deps | Time to first success |
+| --- | --- | --- | --- |
+| **A · Mesh + SSH ops (headless, no FFmpeg/GPU)** | Zero-trust networking and your first remote SSH command | none | ~5 min |
+| **B · 60fps remote desktop streaming** | Experience the advertised low-latency screen streaming | FFmpeg dev libs + libva (Linux host) | a few extra minutes |
+
+Lane-scoped build steps below are marked with `(A)` / `(B)`.
+
 ### 1. Build the Web Console
 
 `moralink-console` and `astmora-mobile-bridge` embed `web/dist` at compile time via `rust-embed`, so build the frontend first:
@@ -54,15 +64,29 @@ cd ..
 # Control plane + relay server
 cargo build --release -p astmora-server
 
-# Headless node daemon (no FFmpeg/GPU dependencies)
+# (A) Headless node daemon — no FFmpeg/GPU dependencies at all
 cargo build --release -p astmora-node --no-default-features --features local-ops
 
-# Full node daemon (with streaming host)
+# (B) Full node daemon (with 60fps streaming host; needs libavcodec/libavutil + libva)
 cargo build --release -p astmora-node
 
 # Web/desktop console & CLI
 cargo build --release -p moralink-console -p linkctl
 ```
+
+For **Lane B** on Linux, verify the FFmpeg/VAAPI build deps before building
+(`crates/stream/vaapi/build.rs` hard-fails otherwise):
+
+```bash
+# all three must resolve (libavcodec >= 58, libavutil, libva >= 1.1)
+pkg-config --modversion libavcodec libavutil libva
+# Debian/Ubuntu: sudo apt install libavcodec-dev libavutil-dev libva-dev
+# Fedora/RHEL:   sudo dnf install ffmpeg-devel libva-devel
+```
+
+Only the *controlled* node (the machine being streamed) needs the `(B)` build;
+the machine you control *from* can stay on `(A)` — the Web stream viewer ships
+inside `moralink-console` and needs no FFmpeg.
 
 ### 3. Initialize & Start the Server
 
@@ -94,7 +118,67 @@ See `.env.example` for optional environment variables (`ASTMORA_OVERLAY_CIDR`, `
 ./target/release/moralink-console web --bind 127.0.0.1:16889 --node-api http://127.0.0.1:16887
 ```
 
-### 5. Daily CLI (`linkctl`) Essentials
+**✅ Success marker (both lanes):** the browser at `http://127.0.0.1:16889`
+shows your node **online** (green dot under `全部资产`, with the `x/y` online badge).
+
+### 5. Pick your 5-minute lane
+
+#### Lane A — Mesh + first remote SSH op (no-FFmpeg machine)
+
+One-time login, register an SSH asset with a live connectivity test, then run
+your first audited remote command over the tunnel:
+
+```bash
+# 1. One-time CLI login (saves your access key into the local profile)
+./target/release/linkctl login --server http://127.0.0.1:16888 --user admin --password 'change-this-strong-password'
+
+# 2. Register the SSH host you already manage (--test probes it immediately)
+./target/release/linkctl asset add --name web-01 --kind ssh --host 10.0.1.12 --port 22 \
+  --user deploy --password 'ssh-password' --test --ai
+
+# 3. First zero-trust remote command over the encrypted PeerLink tunnel
+./target/release/linkctl exec web-01 --type ssh --ai -- "uptime && df -h"
+
+# 4. Verify it landed in the audit log
+./target/release/linkctl list audit
+```
+
+**✅ Success markers:** step 3 echoes the remote `uptime` output back in JSON
+(SSH terminal loop closed), and step 4 lists the exec entry in the audit trail.
+Prefer keys over passwords: swap `--password` for
+`--private-key-file ~/.ssh/id_ed25519`. Prefer UI over CLI? Open the asset in
+the Web Console and click **SSH 终端 / SFTP** — same tunnel, same audit.
+
+#### Lane B — 60fps remote desktop streaming
+
+Prereq: the *controlled* node is built with `(B)` and joined (same
+`moralink-node join` step as above). Then, from your controlling machine:
+
+```bash
+# 1. Find the joined desktop node (its actions advertise `stream.moralink`)
+./target/release/linkctl list assets
+
+# 2. Open the Web stream viewer (asset id/name from step 1)
+xdg-open "http://127.0.0.1:16889/?web_control=<asset-id>&title=<node-name>"
+```
+
+The console reaches the same viewer without typing URLs: right-click a desktop
+node → **网页远程桌面**（Web remote desktop）, or select it and click **Web 串流**.
+Viewer options are URL parameters: `&vip=<virtual-ip>` `&stream_port=16890`
+`&fps=60` `&bitrate_mbps=20` `&audio_mode=viewer|host|both` (implemented in
+`web/src/components/WebStreamViewer.tsx`).
+
+To let an AI agent drive either lane for you (asset registration, ops commands,
+stream takeover), see [AI Agent Skills (`linkctl skill`)](#ai-agent-skills-linkctl-skill)
+below — `linkctl skill install` is all it takes.
+
+**✅ Success markers:** the tab title becomes `MoraLink · <node-name>`, the
+first video frame renders (H.264 over UDP `:16890`, WS bridge `:16887`), and
+remote mouse/keyboard respond. `./target/release/linkctl desktop status
+<node>` reports the live stream session. Android/HarmonyOS clients open the
+same stream from the app's device list.
+
+### 6. Daily CLI (`linkctl`) Essentials
 
 Log in once, then drive the whole mesh from the terminal:
 
@@ -114,6 +198,35 @@ Log in once, then drive the whole mesh from the terminal:
 Output mode contract: interactive terminals get human-readable pretty JSON by default;
 piped stdout (scripts, AI agents, `jq`) keeps compact single-line JSON. Force a mode with
 `--pretty` (or alias `--json`) / `MORALINK_COMPACT=1`.
+
+## AI Agent Skills (`linkctl skill`)
+
+Every MoraLink binary ships with two embedded agent skills — `moralink-device` (personal
+device control) and `moralink-ops` (server & database operations) — so any local AI agent
+(Claude Code, Codex, Antigravity, Grok, OpenCode, Cursor, Trae, ...) can drive your whole
+mesh through policy-guarded, audited `linkctl` commands. Three steps, copy & run:
+
+```bash
+# 1. Install both skills into detected local AI agents (also re-runs cleanly to update)
+./target/release/linkctl skill install
+
+# 2. Verify install state (per-agent, with ctl profile readiness)
+./target/release/linkctl skill status
+
+# 3. First read-only ops command through the skill — list assets, then run a harmless
+#    health check on any online SSH/server asset (default-deny stays in effect)
+./target/release/linkctl list assets
+./target/release/linkctl exec web-01 --type ssh --ai -- "uptime && df -h"
+```
+
+`linkctl skill install` prints the same three verification commands as next-step guidance
+when run in an interactive terminal. To inspect the full skill contracts, run
+`linkctl skill show` (prints the embedded markdown), read `skills/moralink-ops/SKILL.md`
+(starts with a 30-second quickstart), or point your agent at the installed
+`~/.<agent>/skills/moralink-ops/SKILL.md`. Prefer a custom directory or a single pack?
+`linkctl skill install --dir <path> [--only device|ops]` and `linkctl skill status` /
+`linkctl skill uninstall` manage the lifecycle. For agent runtimes without a skill loader,
+feed commands straight into `linkctl repl` (NDJSON, one JSON request per line).
 
 ## Optional Third-Party Drivers & Mobile Native Libraries
 
