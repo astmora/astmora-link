@@ -7,6 +7,7 @@ use astmora_node_core::ctl_cli::{
     CtlCommand, CtlOptions, normalize_cli_args, run_ctl_command,
 };
 use astmora_node_core::ctl_ops::CliExitError;
+use astmora_node_core::NodeCoreError;
 use astmora_node_core::default_unified_state_dir;
 use clap::{CommandFactory, Parser};
 use std::path::PathBuf;
@@ -74,6 +75,17 @@ async fn main() {
                 eprintln!("{}", cli_err.message);
             }
             std::process::exit(cli_err.code);
+        }
+        // Issue #84: classify control-plane connection failures and structured 401
+        // `invalid_access_key` errors, appending actionable remediation guidance while
+        // keeping the original error chain intact for debugging. Connection failures
+        // keep the exit code contract: any transport failure exits with `1`.
+        if let Some(core_err) = err.downcast_ref::<NodeCoreError>()
+            && let Some(hint) = core_err.cli_hint()
+        {
+            eprintln!("Error: {core_err}");
+            eprintln!("{hint}");
+            std::process::exit(1);
         }
         eprintln!("Error: {err}");
         std::process::exit(1);

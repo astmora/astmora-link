@@ -28,7 +28,16 @@ use uuid::Uuid;
 #[derive(Debug, Error)]
 pub enum NodeCoreError {
     #[error("HTTP request error: {0}")]
-    Http(#[from] reqwest::Error),
+    Http(reqwest::Error),
+    /// Transport-level failure before any HTTP response arrived (server unreachable,
+    /// DNS failure, refused connection, timeout while connecting). Carries the base URL
+    /// of the control server so CLI layers can render actionable guidance (issue #84).
+    #[error("cannot reach server {url}: {source}")]
+    Unreachable {
+        url: String,
+        #[source]
+        source: reqwest::Error,
+    },
     #[error("WebSocket error: {0}")]
     Ws(String),
     #[error("server returned error ({status}): {body}")]
@@ -47,6 +56,79 @@ pub enum NodeCoreError {
     Closed,
     #[error("operation timed out")]
     Timeout,
+}
+
+impl From<reqwest::Error> for NodeCoreError {
+    /// Classifies transport-level failures as `Unreachable` (carrying the server base URL
+    /// for actionable CLI guidance) while keeping every other reqwest error under `Http`.
+    fn from(err: reqwest::Error) -> Self {
+        let is_transport_failure = err.is_connect()
+            || err.is_request()
+            || (err.is_timeout() && !err.is_decode());
+        if is_transport_failure {
+            // Trim the request path so the hint names the server origin, matching what the
+            // user passed via `--server` / `linkctl auth`.
+            let url = err
+                .url()
+                .map(|u| {
+                    let s = u.as_str();
+                    let authority_start = s.find("://").map(|i| i + 3).unwrap_or(0);
+                    let path_start = s[authority_start..]
+                        .find('/')
+                        .map(|i| authority_start + i)
+                        .unwrap_or(s.len());
+                    s[..path_start].to_string()
+                })
+                .unwrap_or_default();
+            NodeCoreError::Unreachable {
+                url,
+                source: err,
+            }
+        } else {
+            NodeCoreError::Http(err)
+        }
+    }
+}
+
+impl NodeCoreError {
+    /// Human-facing remediation guidance for CLI error exits (`linkctl`, issue #84).
+    ///
+    /// - connection failures: "无法连接服务器 <url>" + the three standard fixes
+    ///   (check the server is running / re-run `linkctl auth` / override `--server`);
+    /// - server 401 structured `invalid_access_key` errors: key guidance + the raw code.
+    /// Returns `None` when the error has no dedicated hint (callers print the raw error).
+    pub fn cli_hint(&self) -> Option<String> {
+        match self {
+            NodeCoreError::Unreachable { url, .. } => {
+                let target = if url.is_empty() { "<server>" } else { url.as_str() };
+                Some(format!(
+                    "无法连接服务器 {target}\n\
+                     请依次检查：\n  \
+                     1. MoraLink 服务器是否已启动（控制台/服务进程状态）；\n  \
+                     2. 访问密钥配置是否正确（重新执行 `linkctl auth --server <url> --key <key>` 或 `linkctl login`）；\n  \
+                     3. 服务器地址是否需要覆盖（`--server <url>` 或环境变量 ASTMORA_SERVER）。"
+                ))
+            }
+            NodeCoreError::ServerHttp { status, body } if *status == 401 => {
+                let code = serde_json::from_str::<Value>(body)
+                    .ok()
+                    .and_then(|v| {
+                        v.get("code")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                    });
+                if code.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("invalid_access_key")) {
+                    Some(format!(
+                        "访问密钥无效、已过期或已吊销（code=invalid_access_key）\n\
+                         请重新获取访问密钥后执行：`linkctl auth --server <url> --key <新密钥>`（或 `linkctl login`）。"
+                    ))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
