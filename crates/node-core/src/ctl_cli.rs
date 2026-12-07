@@ -429,6 +429,7 @@ pub async fn run_ctl_command(
     // Human-vs-machine output contract (issue #83): interactive terminals get pretty JSON
     // by default; piped/non-tty stdout (scripts, AI Agents, NDJSON tooling) stays compact.
     let out_mode = crate::ctl_output::CtlOutputMode::resolve(opts.pretty);
+    let cli = cli_display_name();
     let opts = CtlOptions { pretty: out_mode.pretty, ..opts };
     if let CtlCommand::Skill { sub } = cmd {
         match sub {
@@ -450,12 +451,33 @@ pub async fn run_ctl_command(
                     only.as_deref(),
                 );
                 let ok = results.iter().all(|r| r.ok);
+                // Human TTY guidance (issue #87): print immediately-executable next-step
+                // verification commands after a successful install. Machine (piped) callers
+                // still get the same hints embedded as a `next_steps` JSON field, so
+                // scripts/AI agents keep parsing a single compact JSON line.
+                if !out_mode.is_machine() {
+                    if ok {
+                        eprintln!("Skill 安装完成。下一步立即验证：");
+                        eprintln!("  1) {cli} skill status");
+                        eprintln!("  2) {cli} list assets");
+                        eprintln!(
+                            "  3) {cli} exec <asset> --type ssh --ai -- \"uptime && df -h\""
+                        );
+                    } else {
+                        eprintln!("Skill 安装存在失败项，可运行 {cli} skill status 查看各智能体安装状态。");
+                    }
+                }
                 print_json(
                     &json!({
                         "ok": ok,
                         "skills": crate::skill_installer::active_skill_slugs(only.as_deref()),
                         "version": crate::skill_installer::MORALINK_SKILL_VERSION,
                         "results": results,
+                        "next_steps": [
+                            format!("{cli} skill status"),
+                            format!("{cli} list assets"),
+                            format!("{cli} exec <asset> --type ssh --ai -- \"uptime && df -h\""),
+                        ],
                     }),
                     opts.pretty,
                 );
@@ -1629,6 +1651,22 @@ fn print_json<T: Serialize>(value: &T, pretty: bool) {
     };
     let mut stdout = std::io::stdout().lock();
     let _ = writeln!(stdout, "{out}");
+}
+
+/// Best-effort CLI invocation name for human guidance messages (`linkctl` when invoked via
+/// the standalone CLI, `moralink-node ctl` / `astmora-node ctl` style when embedded in the
+/// node binary, falling back to `linkctl` when argv0 is unavailable).
+fn cli_display_name() -> String {
+    std::env::args_os()
+        .next()
+        .map(|a| {
+            std::path::Path::new(&a)
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or_else(|| a.to_string_lossy().to_string())
+        })
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "linkctl".to_string())
 }
 
 #[cfg(test)]

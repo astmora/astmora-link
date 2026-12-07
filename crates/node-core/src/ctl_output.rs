@@ -19,6 +19,10 @@ const COMPACT_ENV: &str = "MORALINK_COMPACT";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CtlOutputMode {
     pub pretty: bool,
+    /// Whether stdout is an interactive terminal (i.e. a human is likely reading).
+    /// `--pretty` forces `pretty = true` even when piped; this flag keeps the true
+    /// terminal shape so side-channel human guidance can stay human-only.
+    pub tty: bool,
 }
 
 impl CtlOutputMode {
@@ -27,15 +31,24 @@ impl CtlOutputMode {
     ///
     /// Priority: `explicit flag` > `MORALINK_COMPACT=1` > `stdout is a tty`.
     pub fn resolve(explicit_pretty: bool) -> Self {
+        let tty = std::io::stdout().is_terminal();
         if explicit_pretty {
-            return Self { pretty: true };
+            return Self { pretty: true, tty };
         }
         if compact_env_enabled() {
-            return Self { pretty: false };
+            return Self { pretty: false, tty };
         }
         Self {
-            pretty: std::io::stdout().is_terminal(),
+            pretty: tty,
+            tty,
         }
+    }
+
+    /// True when stdout is not an interactive terminal (piped into scripts / AI agents /
+    /// NDJSON tooling) — the caller should keep side-channel human guidance out of
+    /// machine-parseable streams (print those hints as JSON fields instead).
+    pub fn is_machine(&self) -> bool {
+        !self.tty
     }
 
     /// Render `value` according to this mode (pretty vs compact), always as one message
@@ -83,7 +96,7 @@ mod tests {
         }
         let val = Val { ok: true, list: vec![1, 2] };
         let pretty = CtlOutputMode::resolve(true).render(&val);
-        let compact = CtlOutputMode { pretty: false }.render(&val);
+        let compact = CtlOutputMode { pretty: false, tty: false }.render(&val);
         assert!(pretty.contains('\n'), "pretty output must be multi-line");
         assert!(!compact.contains('\n'), "compact output must stay single-line");
         assert_eq!(compact, r#"{"ok":true,"list":[1,2]}"#);

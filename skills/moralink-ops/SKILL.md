@@ -7,6 +7,12 @@ description: "Unified server and infrastructure operations via `linkctl` (regist
 
 `linkctl` provides unified, policy-guarded, audited infrastructure operations directly over the MoraLink control plane and `PeerLink` encrypted tunnels — sharing the same asset catalog, reusable credential vault (including TOTP/MFA), jump hosts, SFTP session reuse, S3 object storage, and audit logs.
 
+## 0. Quickstart (30 Seconds)
+
+1. Ensure the user ran `linkctl login` (or `linkctl auth --server ... --key ...`) on this machine, then install the skill if not present: `linkctl skill status` → `linkctl skill install`.
+2. Discover assets: `linkctl list assets` (compact single-line JSON when piped — your default).
+3. Run one read-only ops command right away, e.g. `linkctl exec web-01 --type ssh --ai -- "uptime && df -h"` (replace `web-01` with an asset name/ID from step 2). Read-only commands pass the default policy; anything mutating needs an Allow rule, a 24h session grant, or a live human approval — see §6.
+
 > **Output-mode convention (always applies)**: `linkctl` prints **pretty multi-line JSON by default when stdout is a TTY** and **compact single-line JSON when piped** — no need to remember `--pretty`. Because Agent/skill shells almost always run with piped stdout, read-only commands get machine-stable single-line JSON automatically; only pass `--pretty` explicitly when the human you are assisting asks for a readable dump, and pass `MORALINK_COMPACT=1` to force single-line JSON even on a TTY.
 
 ## 1. Discovery & Context Efficiency
