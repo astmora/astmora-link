@@ -7,11 +7,11 @@
 //! - `moralink acp turn <asset>` (NDJSON streaming over stdin/stdout)
 
 use crate::client::{HttpControlClient, NodeCoreError};
+use crate::ctl_output::CtlOutputMode;
 use crate::ctl_ops::resolve_asset_summary;
 use clap::{Args, Subcommand};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use std::io::Write as _;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio_tungstenite::tungstenite::{
@@ -62,14 +62,8 @@ pub enum AcpSubCmd {
     },
 }
 
-fn print_val(val: &impl serde::Serialize, pretty: bool) {
-    let s = if pretty {
-        serde_json::to_string_pretty(val).unwrap_or_default()
-    } else {
-        serde_json::to_string(val).unwrap_or_default()
-    };
-    let mut out = std::io::stdout().lock();
-    let _ = writeln!(out, "{s}");
+fn print_val(val: &impl serde::Serialize, out_mode: CtlOutputMode) {
+    crate::ctl_output::print_json_mode(val, out_mode);
 }
 
 async fn resolve_asset_id_via_catalog(
@@ -165,12 +159,12 @@ pub async fn run_acp_command(
     http: &HttpControlClient,
     access_key: &str,
     args: AcpArgs,
-    pretty: bool,
+    out_mode: CtlOutputMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
     match args.sub {
         AcpSubCmd::List { asset, refresh, ai } => {
             let val = list_acp_with_fallback(http, access_key, &asset, refresh, ai).await?;
-            print_val(&val, pretty);
+            print_val(&val, out_mode);
         }
         AcpSubCmd::Probe {
             asset,
@@ -180,7 +174,7 @@ pub async fn run_acp_command(
         } => {
             let val =
                 probe_acp_with_fallback(http, access_key, &asset, &acp_agent, refresh, ai).await?;
-            print_val(&val, pretty);
+            print_val(&val, out_mode);
         }
         AcpSubCmd::Close {
             asset,
@@ -189,7 +183,7 @@ pub async fn run_acp_command(
         } => {
             let val =
                 close_acp_with_fallback(http, access_key, &asset, &agent_id, &window_id).await?;
-            print_val(&val, pretty);
+            print_val(&val, out_mode);
         }
         AcpSubCmd::Turn { asset, ai, turn_id } => {
             run_acp_turn_stream(

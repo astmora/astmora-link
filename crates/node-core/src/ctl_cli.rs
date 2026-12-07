@@ -426,6 +426,10 @@ pub async fn run_ctl_command(
     opts: CtlOptions,
     cmd: CtlCommand,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // Human-vs-machine output contract (issue #83): interactive terminals get pretty JSON
+    // by default; piped/non-tty stdout (scripts, AI Agents, NDJSON tooling) stays compact.
+    let out_mode = crate::ctl_output::CtlOutputMode::resolve(opts.pretty);
+    let opts = CtlOptions { pretty: out_mode.pretty, ..opts };
     if let CtlCommand::Skill { sub } = cmd {
         match sub {
             SkillSubCmd::Install {
@@ -1011,14 +1015,14 @@ pub async fn run_ctl_command(
             .await?;
         }
         CtlCommand::Desktop(desktop_args) => {
-            crate::ctl_desktop::run_desktop_command(&http, &access_key, desktop_args, opts.pretty)
+            crate::ctl_desktop::run_desktop_command(&http, &access_key, desktop_args, out_mode)
                 .await?;
         }
         CtlCommand::Phone(phone_args) => {
-            crate::ctl_phone::run_phone_command(&http, &access_key, phone_args, opts.pretty).await?;
+            crate::ctl_phone::run_phone_command(&http, &access_key, phone_args, out_mode).await?;
         }
         CtlCommand::Acp(acp_args) => {
-            run_acp_command(&http, &access_key, acp_args, opts.pretty).await?;
+            run_acp_command(&http, &access_key, acp_args, out_mode).await?;
         }
         CtlCommand::Repl { via } => {
             if via.eq_ignore_ascii_case("control") {

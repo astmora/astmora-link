@@ -94,6 +94,27 @@ See `.env.example` for optional environment variables (`ASTMORA_OVERLAY_CIDR`, `
 ./target/release/moralink-console web --bind 127.0.0.1:16889 --node-api http://127.0.0.1:16887
 ```
 
+### 5. Daily CLI (`linkctl`) Essentials
+
+Log in once, then drive the whole mesh from the terminal:
+
+```bash
+# One-time login (saves your personal access key into the local profile)
+./target/release/linkctl login --server http://<server-host>:16888 --user admin --password 'change-this-strong-password'
+
+# Browse assets / recent audit logs (pretty multi-line JSON by default on a TTY;
+# piped/redirected output automatically stays single-line JSON for scripts and jq)
+./target/release/linkctl list assets --tag prod
+./target/release/linkctl list audit --limit 20
+
+# Run a remote command over the zero-trust tunnel (adds --review for risky changes)
+./target/release/linkctl exec web-01 --type ssh --ai -- "uptime && df -h"
+```
+
+Output mode contract: interactive terminals get human-readable pretty JSON by default;
+piped stdout (scripts, AI agents, `jq`) keeps compact single-line JSON. Force a mode with
+`--pretty` (or alias `--json`) / `MORALINK_COMPACT=1`.
+
 ## Optional Third-Party Drivers & Mobile Native Libraries
 
 To keep this repository clean and license-compliant, prebuilt platform binaries and third-party Windows drivers are **not** committed to Git:

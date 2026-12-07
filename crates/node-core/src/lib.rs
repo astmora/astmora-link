@@ -15,6 +15,8 @@ pub mod ctl_desktop;
 #[cfg(feature = "ctl-cli")]
 pub mod ctl_ops;
 #[cfg(feature = "ctl-cli")]
+pub mod ctl_output;
+#[cfg(feature = "ctl-cli")]
 pub mod ctl_phone;
 pub mod desktop_console;
 pub mod exit_network;
@@ -46,6 +48,8 @@ pub use remote::{complete_remote, take_remote};
 pub use actions::{ActionExecutor, ActionRegistry, FnAction};
 pub use astmora_p2p::bind_high_throughput_std_udp;
 pub use client::{ControlClient, HttpControlClient, NodeCoreError};
+#[cfg(feature = "ctl-cli")]
+pub use ctl_output::{CtlOutputMode, print_json_mode};
 pub use console_common::{
     append_viewer_diagnostic_log, constant_time_eq, detect_native_viewers,
     enforce_loopback_guard, find_native_viewer_executable, proxy_control_plane_api_simple,

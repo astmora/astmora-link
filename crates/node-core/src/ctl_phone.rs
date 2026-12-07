@@ -777,7 +777,7 @@ pub async fn run_phone_command(
     http: &HttpControlClient,
     access_key: &str,
     args: PhoneArgs,
-    pretty: bool,
+    out_mode: crate::ctl_output::CtlOutputMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let server_url = http.base_url().to_string();
 
@@ -799,7 +799,7 @@ pub async fn run_phone_command(
                 })
             })
             .collect();
-        print_value(&json!({ "ok": true, "devices": phones }), pretty);
+        print_value(&json!({ "ok": true, "devices": phones }), out_mode);
         return Ok(());
     }
 
@@ -829,7 +829,7 @@ pub async fn run_phone_command(
                     "asset_id": asset.id,
                     "boost": out,
                 }),
-                pretty,
+                out_mode,
             );
             return Ok(());
         }
@@ -853,7 +853,7 @@ pub async fn run_phone_command(
                     "local_url": local_url,
                     "remote_url": remote_url,
                 }),
-                pretty,
+                out_mode,
             );
             return Ok(());
         }
@@ -967,7 +967,7 @@ pub async fn run_phone_command(
                     "error": open_resp.error,
                     "duration_ms": open_resp.duration_ms,
                 }),
-                pretty,
+                out_mode,
             );
             return Ok(());
         }
@@ -1298,7 +1298,7 @@ pub async fn run_phone_command(
                     "error": resp.error,
                     "duration_ms": resp.duration_ms,
                 }),
-                pretty,
+                out_mode,
             );
         }
     }
@@ -1306,13 +1306,8 @@ pub async fn run_phone_command(
     Ok(())
 }
 
-fn print_value(val: &Value, pretty: bool) {
-    let text = if pretty {
-        serde_json::to_string_pretty(val).unwrap_or_else(|_| val.to_string())
-    } else {
-        val.to_string()
-    };
-    println!("{text}");
+fn print_value(val: &Value, out_mode: crate::ctl_output::CtlOutputMode) {
+    crate::ctl_output::print_json_mode(val, out_mode);
 }
 
 #[cfg(test)]

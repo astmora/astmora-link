@@ -5,6 +5,7 @@
 //! subcommands without manual JSON quoting.
 
 use crate::client::HttpControlClient;
+use crate::ctl_output::CtlOutputMode;
 use astmora_control_proto::{AssetKind, AssetSummary};
 use base64::Engine;
 use clap::{Args, Subcommand};
@@ -170,7 +171,7 @@ pub async fn run_desktop_command(
     http: &HttpControlClient,
     access_key: &str,
     args: DesktopArgs,
-    pretty: bool,
+    out_mode: CtlOutputMode,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let assets = http.list_assets(access_key).await?;
     let target = resolve_desktop_asset(&assets, args.device.as_deref())
@@ -302,11 +303,6 @@ pub async fn run_desktop_command(
         }
     }
 
-    let rendered = if pretty {
-        serde_json::to_string_pretty(&resp)?
-    } else {
-        serde_json::to_string(&resp)?
-    };
-    println!("{rendered}");
+    crate::ctl_output::print_json_mode(&resp, out_mode);
     Ok(())
 }

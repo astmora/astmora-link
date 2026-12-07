@@ -7,17 +7,22 @@ description: "Unified server and infrastructure operations via `linkctl` (regist
 
 `linkctl` provides unified, policy-guarded, audited infrastructure operations directly over the MoraLink control plane and `PeerLink` encrypted tunnels — sharing the same asset catalog, reusable credential vault (including TOTP/MFA), jump hosts, SFTP session reuse, S3 object storage, and audit logs.
 
+> **Output-mode convention (always applies)**: `linkctl` prints **pretty multi-line JSON by default when stdout is a TTY** and **compact single-line JSON when piped** — no need to remember `--pretty`. Because Agent/skill shells almost always run with piped stdout, read-only commands get machine-stable single-line JSON automatically; only pass `--pretty` explicitly when the human you are assisting asks for a readable dump, and pass `MORALINK_COMPACT=1` to force single-line JSON even on a TTY.
+
 ## 1. Discovery & Context Efficiency
 
 Always inspect minimal data first and check driver/asset contracts when needed:
 
 ```bash
-linkctl list assets [--type ssh|mysql|postgres|sqlite|redis|docker|s3|elasticsearch|server|...] [--tag <tag>] [--online] --pretty
-linkctl get asset <asset_id_or_name> --pretty         # metadata + non-secret ops config only
-linkctl list credentials --pretty                     # metadata only — zero secrets exposed
-linkctl list audit [--asset <asset>] [--limit 20] --pretty
-linkctl help <ssh|mysql|postgres|sqlite|redis|docker|s3|es|drivers|node|cp|batch|policy|asset_name> --pretty
+linkctl list assets [--type ssh|mysql|postgres|sqlite|redis|docker|s3|elasticsearch|server|...] [--tag <tag>] [--online]
+linkctl get asset <asset_id_or_name>                   # metadata + non-secret ops config only
+linkctl list credentials                               # metadata only — zero secrets exposed
+linkctl list audit [--asset <asset>] [--limit 20]      # compact JSON when piped (agent default)
+linkctl help <ssh|mysql|postgres|sqlite|redis|docker|s3|es|drivers|node|cp|batch|policy|asset_name]
 ```
+
+> `--pretty` is now optional everywhere: TTY sessions already default to pretty JSON, and
+> piped (agent) sessions stay compact single-line JSON — the machine-stable shape below.
 
 > **Windows CLI Path**: Always invoke the Console-subsystem CLI `linkctl` (`%LOCALAPPDATA%\moralink\linkctl.exe`, automatically added to User `PATH`). If an already-open shell has not refreshed `PATH` yet, invoke `& "$env:LOCALAPPDATA\moralink\linkctl.exe" ...` directly. Do **not** invoke desktop GUI `MoraLink.exe` directly from a shell without redirecting stdout (its Windows GUI subsystem detaches from parent terminals and returns empty output unless piped).
 
@@ -76,8 +81,8 @@ linkctl exec prod-es --type es --ai -- "POST /logs-*/_search {\"size\":10}"
 linkctl exec prod-es --type es --ai -- "sql SELECT * FROM orders LIMIT 10"
 
 # Custom / Generic HTTP API (host-side `authtmpl` secret injection + multi-hop `proxy_chain`)
-linkctl list drivers --pretty                                   # includes user-defined custom HTTP types
-linkctl help <custom_slug> --pretty                             # shows custom type docs, fields, and examples
+linkctl list drivers                                   # includes user-defined custom HTTP types
+linkctl help <custom_slug>                             # shows custom type docs, fields, and examples
 linkctl exec grafana-ops --type grafana-api --ai -- "GET /api/health"
 linkctl exec internal-api --type http --ai -- "GET /v1/status"
 
@@ -93,7 +98,7 @@ Prefer `linkctl batch` over sequential `exec` calls when checking multiple asset
 
 ```bash
 # Positional syntax: <type>:<asset>:<command>
-linkctl batch --ai --pretty \
+linkctl batch --ai \
   'ssh:web-01:uptime && free -h' \
   'postgres:prod-pg:SELECT 1' \
   'redis:cache-01:DBSIZE' \
@@ -104,7 +109,7 @@ echo '{"items":[
   {"asset":"web-01","type":"ssh","command":"df -h"},
   {"asset":"prod-mysql","type":"mysql","database":"app_db","command":"SHOW TABLES"},
   {"asset":"cache-01","type":"redis","database":"0","command":"INFO memory"}
-]}' | linkctl batch --ai --pretty
+]}' | linkctl batch --ai
 ```
 
 ## 4. File Transfer (`cp`)
@@ -124,44 +129,44 @@ File transfer uses an isolated policy surface (`cp:read:<glob>` and `cp:write:<g
 
 ## 5. Asset Provisioning, Tagging, Grouping & Connectivity Testing (`asset` / `group`)
 
-When the user asks to register, configure, tag, group, or test a server/database/cache/Docker/S3/HTTP asset, use `linkctl asset` and `linkctl group`. **Prefer binding saved vault credentials (`linkctl list credentials --pretty` → `--credential <id_or_name>`)** so raw secrets stay out of prompts; when the user explicitly provides connection credentials, pass `--password` (or env `ASTMORA_ASSET_PASSWORD`) / `--private-key-file` and add `--test` to verify connectivity immediately:
+When the user asks to register, configure, tag, group, or test a server/database/cache/Docker/S3/HTTP asset, use `linkctl asset` and `linkctl group`. **Prefer binding saved vault credentials (`linkctl list credentials` → `--credential <id_or_name>`)** so raw secrets stay out of prompts; when the user explicitly provides connection credentials, pass `--password` (or env `ASTMORA_ASSET_PASSWORD`) / `--private-key-file` and add `--test` to verify connectivity immediately:
 
 ```bash
 # 1. Inspect existing credentials & groups first (zero secrets exposed)
-linkctl list credentials --pretty
-linkctl list groups --pretty
+linkctl list credentials
+linkctl list groups
 
 # 2. Register + configure + tag + group + test in ONE command
 linkctl asset add --name hk-web-01 --kind ssh --host 10.0.1.12 --port 22 \
-  --credential prod-ssh-key --tag prod --tag hk --group 生产环境 --test --ai --pretty
+  --credential prod-ssh-key --tag prod --tag hk --group 生产环境 --test --ai
 
 linkctl asset add --name prod-mysql --kind mysql --host 10.0.2.20 --port 3306 \
-  --connector home-server --credential prod-db-cred --db app_db --tag prod --group 数据库 --test --ai --pretty
+  --connector home-server --credential prod-db-cred --db app_db --tag prod --group 数据库 --test --ai
 
 linkctl asset add --name cache-01 --kind redis --host 10.0.2.21 --port 6379 --db 0 \
-  --credential redis-cred --tag prod --test --ai --pretty
+  --credential redis-cred --tag prod --test --ai
 
 linkctl asset add --name edge-sqlite --kind sqlite --path /var/lib/app/data.db \
-  --ssh-host hk-web-01 --tag edge --test --ai --pretty
+  --ssh-host hk-web-01 --tag edge --test --ai
 
 linkctl asset add --name prod-docker --kind docker --ssh-host hk-web-01 \
-  --tag prod --test --ai --pretty
+  --tag prod --test --ai
 
 linkctl asset add --name minio-backup --kind s3 --endpoint http://10.0.2.30:9000 \
-  --bucket backups --credential minio-cred --path-style --tag backup --test --ai --pretty
+  --bucket backups --credential minio-cred --path-style --tag backup --test --ai
 
 linkctl asset add --name prod-es --kind es --endpoint https://10.0.2.40:9200 \
-  --credential es-cred --tls-skip-verify --default-index "logs-*" --tag prod --test --ai --pretty
+  --credential es-cred --tls-skip-verify --default-index "logs-*" --tag prod --test --ai
 
 # 3. Update metadata, tags, groups, or ops driver config on an existing asset
-linkctl asset update hk-web-01 --add-tag web --add-tag nginx --alias "香港主站" --pretty
-linkctl asset update hk-web-01 --rm-tag temp --group 生产环境 --pretty
-linkctl asset config prod-mysql --db analytics --tls --test --ai --pretty
-linkctl asset test prod-mysql --ai --pretty
+linkctl asset update hk-web-01 --add-tag web --add-tag nginx --alias "香港主站"
+linkctl asset update hk-web-01 --rm-tag temp --group 生产环境
+linkctl asset config prod-mysql --db analytics --tls --test --ai
+linkctl asset test prod-mysql --ai
 
 # 4. Create or manage asset groups
-linkctl group create 生产环境 --color blue --description "核心线上资产" --pretty
-linkctl group add 生产环境 hk-web-01 prod-mysql --pretty
+linkctl group create 生产环境 --color blue --description "核心线上资产"
+linkctl group add 生产环境 hk-web-01 prod-mysql
 ```
 
 > **Security boundaries**:

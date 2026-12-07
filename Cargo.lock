@@ -3046,6 +3046,7 @@ name = "linkctl"
 version = "0.1.0"
 dependencies = [
  "astmora-control-proto",
+ "astmora-control-server",
  "astmora-identity",
  "astmora-node-core",
  "clap",
