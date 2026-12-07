@@ -877,6 +877,8 @@ export function RedisWorkbench({
             disabled={scanning}
             onClick={() => void loadInfoAndScan(db, pattern, 0, false, typeFilter, exactMatch)}
             title="重新扫描当前 DB"
+            aria-label="重新扫描当前 DB"
+            data-testid="redis-rescan"
           >
             <RefreshCw className={cn('h-3.5 w-3.5', scanning && 'animate-spin')} />
           </Button>
