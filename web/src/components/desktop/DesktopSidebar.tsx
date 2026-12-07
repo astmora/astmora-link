@@ -284,6 +284,8 @@ export function DesktopSidebar({
         <div className="flex h-[38px] shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3">
           <button
             type="button"
+            aria-label="MoraLink 品牌与全部资产"
+            data-testid="sidebar-brand"
             onClick={() => onOpenSystemTab('welcome')}
             className="flex min-w-0 items-center gap-2 text-left"
           >
@@ -323,9 +325,13 @@ export function DesktopSidebar({
                 const Icon = item.icon;
                 const active = activeTabId === item.id;
                 return (
-                  <button
+                <button
                     key={item.id}
                     type="button"
+                    aria-label={item.label}
+                    title={item.label}
+                    data-testid={`nav-${item.id}`}
+                    aria-current={active ? 'page' : undefined}
                     onClick={() => onOpenSystemTab(item.id)}
                     className={cn(
                       'group relative flex h-8 w-full cursor-default select-none items-center gap-2 rounded-[6px] pl-2.5 pr-2 text-[12.5px] transition-[background-color,color,transform] duration-100 active:scale-[0.99]',
@@ -396,6 +402,8 @@ export function DesktopSidebar({
                   type="button"
                   onClick={onLogout}
                   title="退出登录"
+                  aria-label="退出登录"
+                  data-testid="sidebar-logout"
                   className="flex h-5 w-5 cursor-default items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                 >
                   <LogOut className="h-3 w-3" />
@@ -472,6 +480,8 @@ export function DesktopSidebar({
                         type="button"
                         disabled={desktopNodeBusy}
                         title={localNodeStatus.node_enabled ? '暂停本机被控节点' : '启动本机节点'}
+                        aria-label={localNodeStatus.node_enabled ? '暂停本机被控节点' : '启动本机节点'}
+                        data-testid="sidebar-node-power"
                         onClick={(e) => {
                           e.stopPropagation();
                           onDesktopNodeControl({
@@ -490,6 +500,8 @@ export function DesktopSidebar({
                       <button
                         type="button"
                         title="本机节点与账号设置"
+                        aria-label="本机节点与账号设置"
+                        data-testid="sidebar-node-settings"
                         onClick={(e) => {
                           e.stopPropagation();
                           setNodeMenuOpen((v) => !v);
@@ -507,6 +519,8 @@ export function DesktopSidebar({
                       <button
                         type="button"
                         onClick={() => onOpenSystemTab('welcome')}
+                        aria-label="入网"
+                        data-testid="sidebar-node-join"
                         className="inline-flex h-5 cursor-default items-center gap-1 rounded bg-primary/15 px-1.5 text-[10px] font-medium text-primary hover:bg-primary/25"
                       >
                         <Zap className="h-2.5 w-2.5" />
@@ -516,6 +530,8 @@ export function DesktopSidebar({
                         type="button"
                         onClick={onLogout}
                         title="退出登录"
+                        aria-label="退出登录"
+                        data-testid="sidebar-logout"
                         className="flex h-5 w-5 cursor-default items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                       >
                         <LogOut className="h-3 w-3" />
@@ -550,16 +566,18 @@ export function DesktopSidebar({
                   </span>
                 </div>
                 {localNodeStatus.lan_web?.running && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
+                    <button
+                      type="button"
+                      onClick={(e) => {
                       e.stopPropagation();
                       if (onOpenLanWebSettings) {
                         setNodeMenuOpen(false);
                         onOpenLanWebSettings();
                       }
                     }}
-                    title="点击配置局域网 Web 访问"
+                      title="点击配置局域网 Web 访问"
+                      aria-label="点击配置局域网 Web 访问"
+                      data-testid="sidebar-lan-web"
                     className="shrink-0 cursor-default rounded bg-emerald-500/[0.12] px-1.5 py-0.5 font-mono text-[9.5px] tabular-nums text-emerald-600 transition-colors hover:bg-emerald-500/20 dark:text-emerald-400"
                   >
                     LAN :{localNodeStatus.lan_web.port}
