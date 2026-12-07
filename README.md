@@ -108,14 +108,16 @@ See `.env.example` for optional environment variables (`ASTMORA_OVERLAY_CIDR`, `
 ### 4. Join a Node & Open the Console
 
 ```bash
-# Join a node using the join key printed by `moralink-server init`
-./target/release/moralink-node join --server http://<server-host>:16888 --key <join-key>
+# Join a node using the join key printed by `moralink-server init` (--name is required)
+./target/release/moralink-node join --server http://<server-host>:16888 --key <join-key> --name my-laptop
 
-# Run node daemon + local console API
-./target/release/moralink-node app --local-api 127.0.0.1:16887
+# Run the node daemon; it auto-spawns `moralink-console web` on 127.0.0.1:16889
+# (when a sibling moralink-console binary exists; otherwise serve the pure Node API there)
+./target/release/moralink-node app
 
-# Start local Web Console (http://127.0.0.1:16889)
-./target/release/moralink-console web --bind 127.0.0.1:16889 --node-api http://127.0.0.1:16887
+# Headless service alternative (external console; bind the pure Node API directly):
+# ./target/release/moralink-node app --no-open --no-tray --local-api 127.0.0.1:16887
+# ./target/release/moralink-console web --bind 127.0.0.1:16889 --node-api http://127.0.0.1:16887
 ```
 
 **✅ Success marker (both lanes):** the browser at `http://127.0.0.1:16889`
@@ -173,8 +175,9 @@ stream takeover), see [AI Agent Skills (`linkctl skill`)](#ai-agent-skills-linkc
 below — `linkctl skill install` is all it takes.
 
 **✅ Success markers:** the tab title becomes `MoraLink · <node-name>`, the
-first video frame renders (H.264 over UDP `:16890`, WS bridge `:16887`), and
-remote mouse/keyboard respond. `./target/release/linkctl desktop status
+first video frame renders (H.264 over UDP `:16890`, relayed through the
+console's WS bridge `/ws/v1/assets/<id>/stream`), and
+remote mouse/keyboard respond. `./target/release/linkctl desktop status -d
 <node>` reports the live stream session. Android/HarmonyOS clients open the
 same stream from the app's device list.
 
