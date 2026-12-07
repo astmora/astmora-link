@@ -245,7 +245,7 @@ export function DesktopLoginView({
                   {authError}
                 </div>
               )}
-              <Button type="submit" className="mt-1 h-8 w-full text-xs" disabled={submitting}>
+              <Button type="submit" aria-label="登录工作台" data-testid="login-submit" className="mt-1 h-8 w-full text-xs" disabled={submitting}>
                 {submitting ? '正在验证...' : '登录工作台'}
               </Button>
             </form>
@@ -286,7 +286,7 @@ export function DesktopLoginView({
                   {authError}
                 </div>
               )}
-              <Button type="submit" className="mt-1 h-8 w-full text-xs" disabled={submitting}>
+              <Button type="submit" aria-label="登录工作台" data-testid="login-submit" className="mt-1 h-8 w-full text-xs" disabled={submitting}>
                 {submitting ? '正在连接...' : '使用访问码接入'}
               </Button>
             </form>

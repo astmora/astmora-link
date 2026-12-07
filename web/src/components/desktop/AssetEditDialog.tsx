@@ -660,6 +660,7 @@ export function AssetEditDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
+      testId="dialog-assets-edit"
       title={`编辑资产 · ${asset.name}`}
       description={
         asset.is_primary_node
@@ -1570,6 +1571,7 @@ export function AssetEditDialog({
                       disabled={submitting}
                       className="opacity-70 hover:text-destructive hover:opacity-100"
                       aria-label={`移除标签 ${tag}`}
+                      data-testid={`assets-tag-remove-${tag}`}
                     >
                       <X className="h-2.5 w-2.5" />
                     </button>
@@ -1597,6 +1599,8 @@ export function AssetEditDialog({
                 {tagInput.trim() && (
                   <button
                     type="button"
+                    aria-label="添加输入的标签"
+                    data-testid="assets-tag-add"
                     onClick={() => commitTagInput(tagInput)}
                     className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded bg-primary/15 px-1.5 text-[10px] font-medium text-primary hover:bg-primary/25"
                   >
@@ -1639,6 +1643,8 @@ export function AssetEditDialog({
                 size="sm"
                 className="h-8 gap-1.5 px-2.5 text-xs font-medium text-emerald-600 hover:bg-emerald-500/10 hover:text-emerald-500 dark:text-emerald-400 dark:hover:text-emerald-300"
                 disabled={submitting || testing || opsLoading}
+                aria-label={`测试 ${asset?.name ?? ''} 连接`}
+                data-testid="conn-test"
                 onClick={() => void handleTestConnection()}
               >
                 {testing ? (
@@ -1657,6 +1663,7 @@ export function AssetEditDialog({
               size="sm"
               className="h-8 text-xs"
               disabled={submitting}
+              data-testid="conn-cancel"
               onClick={() => onOpenChange(false)}
             >
               取消
@@ -1666,6 +1673,7 @@ export function AssetEditDialog({
               size="sm"
               className="h-8 text-xs"
               disabled={submitting || !name.trim()}
+              data-testid="conn-save"
             >
               {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               保存修改
@@ -1738,6 +1746,7 @@ export function DeleteAssetDialog({
       onOpenChange={(open) => {
         if (!open && !busy) onClose();
       }}
+      testId="dialog-assets-delete"
       title={`删除资产 · ${asset.name}`}
       description={
         asset.is_primary_node
@@ -1813,6 +1822,7 @@ export function DeleteAssetDialog({
             size="sm"
             className="h-8 text-xs"
             disabled={busy}
+            data-testid="assets-delete-cancel"
             onClick={onClose}
           >
             取消
@@ -1823,6 +1833,8 @@ export function DeleteAssetDialog({
             size="sm"
             className="h-8 text-xs"
             disabled={busy || (requireForceCheck && !forceOnline)}
+            aria-label={requireForceCheck ? `强制删除资产 ${asset.name}` : `确认删除资产 ${asset.name}`}
+            data-testid="assets-delete-confirm"
             onClick={() => void handleConfirm()}
           >
             {busy ? (

@@ -296,10 +296,18 @@ export function DockerWorkbench({
               </button>
             ))}
           </div>
-          <Button type="button" size="icon" variant="ghost" className="h-7 w-7" disabled={loading} onClick={() => void loadAll()}>
+          <Button type="button" size="icon" variant="ghost" className="h-7 w-7" aria-label="刷新容器与镜像列表" data-testid="docker-refresh" disabled={loading} onClick={() => void loadAll()}>
             <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
           </Button>
-          <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => setSettingsOpen(true)}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-7 text-xs"
+            aria-label="打开 Docker 连接设置"
+            data-testid="conn-settings"
+            onClick={() => setSettingsOpen(true)}
+          >
             <Settings2 className="h-3 w-3" />
             连接设置
           </Button>
@@ -307,9 +315,21 @@ export function DockerWorkbench({
       </div>
 
       {connError && (
-        <div className="flex items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+        <div
+          data-testid="conn-error"
+          role="alert"
+          className="flex items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
+        >
           <span className="truncate">{connError}</span>
-          <Button type="button" size="sm" variant="outline" className="h-6 text-[11px]" onClick={() => setSettingsOpen(true)}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-6 text-[11px]"
+            aria-label="打开连接设置配置 Endpoint 或 SSH 代理"
+            data-testid="conn-error-settings"
+            onClick={() => setSettingsOpen(true)}
+          >
             配置 Endpoint / SSH 代理
           </Button>
         </div>
@@ -396,7 +416,9 @@ export function DockerWorkbench({
                   {filteredContainers.length === 0 ? (
                     <tr>
                       <td colSpan={5} className="py-10 text-center text-muted-foreground">
-                        {loading ? '正在加载容器列表…' : '暂无匹配容器'}
+                        <span data-testid="docker-containers-empty">
+                          {loading ? '正在加载容器列表…' : '暂无匹配容器'}
+                        </span>
                       </td>
                     </tr>
                   ) : (
@@ -429,29 +451,29 @@ export function DockerWorkbench({
                           <td className="px-3 py-2 text-right">
                             <div className="inline-flex items-center gap-1">
                               {running ? (
-                                <Button type="button" size="icon" variant="ghost" className="h-6 w-6" title="停止" disabled={busy} onClick={() => void handleAction(c, 'stop')}>
+                                <Button type="button" size="icon" variant="ghost" className="h-6 w-6" aria-label={`停止容器 ${c.names[0] || c.shortId}`} data-testid={`docker-stop-${c.shortId}`} title="停止" disabled={busy} onClick={() => void handleAction(c, 'stop')}>
                                   <Square className="h-3 w-3 text-amber-500" />
                                 </Button>
                               ) : (
-                                <Button type="button" size="icon" variant="ghost" className="h-6 w-6" title="启动" disabled={busy} onClick={() => void handleAction(c, 'start')}>
+                                <Button type="button" size="icon" variant="ghost" className="h-6 w-6" aria-label={`启动容器 ${c.names[0] || c.shortId}`} data-testid={`docker-start-${c.shortId}`} title="启动" disabled={busy} onClick={() => void handleAction(c, 'start')}>
                                   <Play className="h-3 w-3 text-emerald-500" />
                                 </Button>
                               )}
-                              <Button type="button" size="icon" variant="ghost" className="h-6 w-6" title="重启" disabled={busy} onClick={() => void handleAction(c, 'restart')}>
+                              <Button type="button" size="icon" variant="ghost" className="h-6 w-6" aria-label={`重启容器 ${c.names[0] || c.shortId}`} data-testid={`docker-restart-${c.shortId}`} title="重启" disabled={busy} onClick={() => void handleAction(c, 'restart')}>
                                 <RotateCw className="h-3 w-3" />
                               </Button>
-                              <Button type="button" size="icon" variant="ghost" className="h-6 w-6" title="查看日志" onClick={() => void openLogs(c)}>
+                              <Button type="button" size="icon" variant="ghost" className="h-6 w-6" aria-label={`查看容器 ${c.names[0] || c.shortId} 日志`} data-testid={`docker-logs-${c.shortId}`} title="查看日志" onClick={() => void openLogs(c)}>
                                 <FileText className="h-3 w-3 text-sky-500" />
                               </Button>
                               {!configView?.docker?.sshAssetId && running && (
-                                <Button type="button" size="icon" variant="ghost" className="h-6 w-6" title="资源统计" onClick={() => void openStats(c)}>
+                                <Button type="button" size="icon" variant="ghost" className="h-6 w-6" aria-label={`查看容器 ${c.names[0] || c.shortId} 资源统计`} data-testid={`docker-stats-${c.shortId}`} title="资源统计" onClick={() => void openStats(c)}>
                                   <Activity className="h-3 w-3 text-emerald-500" />
                                 </Button>
                               )}
-                              <Button type="button" size="icon" variant="ghost" className="h-6 w-6" title="Inspect JSON" onClick={() => void openInspect(c)}>
+                              <Button type="button" size="icon" variant="ghost" className="h-6 w-6" aria-label={`查看容器 ${c.names[0] || c.shortId} Inspect JSON`} data-testid={`docker-inspect-${c.shortId}`} title="Inspect JSON" onClick={() => void openInspect(c)}>
                                 <Info className="h-3 w-3" />
                               </Button>
-                              <Button type="button" size="icon" variant="ghost" className="h-6 w-6" title="删除容器" disabled={busy} onClick={() => void handleAction(c, 'remove')}>
+                              <Button type="button" size="icon" variant="ghost" className="h-6 w-6" aria-label={`删除容器 ${c.names[0] || c.shortId}`} data-testid={`docker-remove-${c.shortId}`} title="删除容器" disabled={busy} onClick={() => void handleAction(c, 'remove')}>
                                 <Trash2 className="h-3 w-3 text-destructive" />
                               </Button>
                             </div>
@@ -479,7 +501,7 @@ export function DockerWorkbench({
                 {images.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="py-10 text-center font-sans text-muted-foreground">
-                      暂无镜像
+                      <span data-testid="docker-images-empty">暂无镜像</span>
                     </td>
                   </tr>
                 ) : (
@@ -658,15 +680,37 @@ export function DockerWorkbench({
             </div>
           )}
           <div className="flex items-center justify-between pt-2">
-            <Button type="button" size="sm" variant="outline" className="h-8 text-xs" disabled={testingConn} onClick={() => void handleTest()}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8 text-xs"
+              disabled={testingConn}
+              aria-label={`测试 ${asset.name} 连接`}
+              data-testid="conn-test"
+              onClick={() => void handleTest()}
+            >
               {testingConn ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
               测试连接
             </Button>
             <div className="flex gap-2">
-              <Button type="button" size="sm" variant="outline" className="h-8 text-xs" onClick={() => setSettingsOpen(false)}>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8 text-xs"
+                data-testid="conn-cancel"
+                onClick={() => setSettingsOpen(false)}
+              >
                 取消
               </Button>
-              <Button type="submit" size="sm" className="h-8 text-xs" disabled={savingConfig}>
+              <Button
+                type="submit"
+                size="sm"
+                className="h-8 text-xs"
+                data-testid="conn-save"
+                disabled={savingConfig}
+              >
                 保存并连接
               </Button>
             </div>

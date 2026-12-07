@@ -215,6 +215,7 @@ export function AssetGroupRail({
                 }}
                 title="编辑分组"
                 aria-label={`编辑分组 ${grp.name}`}
+                data-testid={`groups-edit-${grp.id}`}
                 className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
               >
                 <Pencil className="h-2.5 w-2.5" />
@@ -227,6 +228,7 @@ export function AssetGroupRail({
                 }}
                 title="删除分组"
                 aria-label={`删除分组 ${grp.name}`}
+                data-testid={`groups-delete-${grp.id}`}
                 className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-destructive/15 hover:text-destructive focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-destructive"
               >
                 <Trash2 className="h-2.5 w-2.5" />
@@ -255,6 +257,8 @@ export function AssetGroupRail({
           <button
             type="button"
             onClick={onCreateGroup}
+            aria-label="新建资产分组"
+            data-testid="groups-new"
             title="新建资产分组"
             className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/10"
           >

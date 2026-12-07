@@ -141,6 +141,7 @@ export function GroupEditorDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
+      testId={editingGroup ? 'dialog-groups-edit' : 'dialog-groups-new'}
       title={editingGroup ? `编辑分组 · ${editingGroup.name}` : '新建资产分组'}
       description="资产可同时属于多个分组，用于分类管理、快速筛选、批量运维与绑定策略作用域。"
       className="max-w-xl"
@@ -296,11 +297,18 @@ export function GroupEditorDialog({
             variant="outline"
             className="h-8 text-xs"
             disabled={submitting}
+            data-testid="groups-cancel"
             onClick={() => onOpenChange(false)}
           >
             取消
           </Button>
-          <Button type="submit" size="sm" className="h-8 text-xs" disabled={submitting}>
+          <Button
+            type="submit"
+            size="sm"
+            className="h-8 text-xs"
+            data-testid="groups-save"
+            disabled={submitting}
+          >
             {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             {editingGroup ? '保存分组' : '创建分组'}
           </Button>
@@ -346,6 +354,7 @@ export function DeleteGroupDialog({
     <Dialog
       open={Boolean(group)}
       onOpenChange={onOpenChange}
+      testId="dialog-groups-delete"
       title={group ? `删除分组「${group.name}」` : '删除分组'}
       className="max-w-md"
     >
@@ -363,6 +372,7 @@ export function DeleteGroupDialog({
               variant="outline"
               className="h-8 text-xs"
               disabled={busy}
+              data-testid="groups-delete-cancel"
               onClick={() => onOpenChange(false)}
             >
               取消
@@ -373,6 +383,7 @@ export function DeleteGroupDialog({
               variant="destructive"
               className="h-8 text-xs"
               disabled={busy}
+              data-testid="groups-delete-confirm"
               onClick={() => void handleConfirm()}
             >
               {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}

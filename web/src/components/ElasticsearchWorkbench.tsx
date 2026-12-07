@@ -337,6 +337,8 @@ export function ElasticsearchWorkbench({
             size="icon"
             variant="ghost"
             className="h-7 w-7"
+            aria-label="刷新集群状态与索引列表"
+            data-testid="es-refresh"
             disabled={loading}
             onClick={() => void loadClusterData()}
             title="刷新集群状态与索引列表"
@@ -348,6 +350,8 @@ export function ElasticsearchWorkbench({
             size="sm"
             variant={esCfg?.configured ? 'outline' : 'default'}
             className="h-7 text-xs"
+            aria-label="打开 Elasticsearch 连接设置"
+            data-testid="conn-settings"
             onClick={openSettings}
           >
             <Settings2 className="h-3 w-3" />
@@ -405,9 +409,21 @@ export function ElasticsearchWorkbench({
 
       {/* Connection error banner */}
       {connError && (
-        <div className="flex items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+        <div
+          data-testid="conn-error"
+          role="alert"
+          className="flex items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
+        >
           <span className="truncate">连接 Elasticsearch 失败：{connError}</span>
-          <Button type="button" size="sm" variant="outline" className="h-6 text-[11px]" onClick={openSettings}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-6 text-[11px]"
+            aria-label="打开连接设置检查配置"
+            data-testid="conn-error-settings"
+            onClick={openSettings}
+          >
             检查连接设置
           </Button>
         </div>
@@ -808,16 +824,24 @@ export function ElasticsearchWorkbench({
               size="sm"
               variant="outline"
               disabled={testingConn}
+              aria-label={`测试 ${asset.name} 连接`}
+              data-testid="conn-test"
               onClick={() => void handleTestConnection()}
             >
               {testingConn && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
               测试连接
             </Button>
             <div className="flex gap-2">
-              <Button type="button" size="sm" variant="outline" onClick={() => setSettingsOpen(false)}>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid="conn-cancel"
+                onClick={() => setSettingsOpen(false)}
+              >
                 取消
               </Button>
-              <Button type="submit" size="sm" disabled={savingCfg}>
+              <Button type="submit" size="sm" data-testid="conn-save" disabled={savingCfg}>
                 {savingCfg && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
                 保存设置
               </Button>

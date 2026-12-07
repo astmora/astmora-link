@@ -314,6 +314,7 @@ export function QuickTagDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
+      testId="dialog-assets-quick-tag"
       title={targetCount > 1 ? `为 ${targetCount} 项资产打标签` : '为资产添加标签'}
       description="支持一次添加多个标签（用空格或逗号分隔），也可以直接点选已有常用标签。"
       className="max-w-md"
@@ -372,6 +373,7 @@ export function QuickTagDialog({
             variant="outline"
             className="h-8 text-xs"
             disabled={submitting}
+            data-testid="assets-tag-cancel"
             onClick={() => onOpenChange(false)}
           >
             取消
@@ -380,6 +382,7 @@ export function QuickTagDialog({
             type="submit"
             size="sm"
             className="h-8 text-xs"
+            data-testid="assets-tag-confirm"
             disabled={submitting || (picked.length === 0 && !input.trim())}
           >
             {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}

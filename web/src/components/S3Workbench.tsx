@@ -1336,6 +1336,8 @@ export function S3Workbench({
               variant="outline"
               className="h-8 text-xs"
               disabled={testingConn}
+              aria-label={`测试 ${asset.name} 连接`}
+              data-testid="conn-test"
               onClick={() => void handleTest()}
             >
               {testingConn ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}

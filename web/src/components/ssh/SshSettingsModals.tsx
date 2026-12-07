@@ -176,6 +176,7 @@ export function SshConfigDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
+      testId="dialog-ssh-config"
       title={`SSH 连接配置 · ${asset.name}`}
       description={
         asset.host_node_id
@@ -273,6 +274,8 @@ export function SshConfigDialog({
             variant="outline"
             className="h-8 text-xs"
             disabled={testingConn}
+            aria-label={`测试 ${asset.name} SSH 连接`}
+            data-testid="conn-test"
             onClick={() => void handleTestSsh()}
           >
             {testingConn ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
@@ -284,11 +287,18 @@ export function SshConfigDialog({
               size="sm"
               variant="outline"
               className="h-8 text-xs"
+              data-testid="conn-cancel"
               onClick={() => onOpenChange(false)}
             >
               取消
             </Button>
-            <Button type="submit" size="sm" className="h-8 text-xs" disabled={savingConfig}>
+            <Button
+              type="submit"
+              size="sm"
+              className="h-8 text-xs"
+              data-testid="conn-save"
+              disabled={savingConfig}
+            >
               {savingConfig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
               保存并连接
             </Button>
@@ -396,6 +406,7 @@ export function SshDeployKeyDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
+      testId="dialog-ssh-deploy-key"
       title={`一键免密部署 (ssh-copy-id) · ${asset.name}`}
       description="自动将公钥写入远端 ~/.ssh/authorized_keys（0700/0600 幂等写入），可一键切换私钥免密登录"
       className="max-w-md"
@@ -411,6 +422,7 @@ export function SshDeployKeyDialog({
             size="sm"
             className="h-8 text-xs"
             disabled={deployBusy}
+            data-testid="ssh-deploy-generate"
             onClick={() => void handleGenerateAndDeploy()}
           >
             {deployBusy ? (
@@ -447,6 +459,7 @@ export function SshDeployKeyDialog({
                 variant="outline"
                 className="h-8 text-xs"
                 disabled={deployBusy || !deployCredId}
+                data-testid="ssh-deploy-existing"
                 onClick={() => void handleDeployExistingCred()}
               >
                 部署公钥
@@ -795,11 +808,12 @@ export function SshMfaChallengeDialog({
               size="sm"
               variant="outline"
               className="h-8 text-xs"
+              data-testid="ssh-mfa-cancel"
               onClick={() => pendingChallenge.cancel()}
             >
               取消连接
             </Button>
-            <Button type="submit" size="sm" className="h-8 text-xs">
+            <Button type="submit" size="sm" className="h-8 text-xs" data-testid="ssh-mfa-submit">
               提交验证
             </Button>
           </div>

@@ -525,6 +525,7 @@ export function SshWorkbench({
               onClick={onBackToOverview}
               title="查看资产概览（保持当前 SSH 会话在线）"
               aria-label="查看资产概览"
+              data-testid="ssh-back-overview"
             >
               <Info className="h-3.5 w-3.5" />
               概览
@@ -604,6 +605,7 @@ export function SshWorkbench({
               className="h-7 gap-1 px-2 text-[11px]"
               onClick={toggleRecording}
               title="停止录制并导出 .log 文件"
+              aria-label="停止录制并导出终端日志"
             >
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
               停止导出
@@ -630,6 +632,7 @@ export function SshWorkbench({
             className="h-7 w-7 text-muted-foreground hover:text-foreground"
             onClick={() => setTermSearchOpen((v) => !v)}
             title="搜索终端输出历史 (Ctrl+F)"
+            aria-label="搜索终端输出历史"
           >
             <Search className="h-3.5 w-3.5" />
           </Button>
@@ -642,6 +645,8 @@ export function SshWorkbench({
               className="h-7 gap-1 px-2 text-[11.5px] text-muted-foreground hover:text-foreground"
               onClick={onOpenCluster}
               title="跨主机批量执行 & 多主机同屏分格终端"
+              aria-label="跨主机批量执行"
+              data-testid="ssh-cluster-exec"
             >
               <LayoutGrid className="h-3.5 w-3.5 text-sky-500" />
               <span className="hidden sm:inline">批量</span>
@@ -655,6 +660,8 @@ export function SshWorkbench({
             className="h-7 w-7 text-muted-foreground hover:text-foreground"
             onClick={reconnectActivePty}
             title="重连当前活跃终端标签"
+            aria-label="重连当前活跃终端标签"
+            data-testid="ssh-reconnect"
           >
             <RotateCcw className="h-3.5 w-3.5" />
           </Button>
@@ -668,6 +675,8 @@ export function SshWorkbench({
               className="relative h-7 gap-1 px-2 text-[11.5px] text-muted-foreground hover:text-foreground"
               onClick={() => setMoreMenuOpen((v) => !v)}
               title="终端工具、外观主题、编码与高级选项"
+            aria-label="打开终端设置"
+            data-testid="ssh-settings"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">工具</span>
@@ -907,6 +916,8 @@ export function SshWorkbench({
                 onClick={addPtyTab}
                 className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
                 title="新开独立 SSH 终端标签"
+                aria-label="新开独立 SSH 终端标签"
+                data-testid="ssh-new-tab"
               >
                 <Plus className="h-3 w-3" />
               </button>
@@ -921,6 +932,7 @@ export function SshWorkbench({
                   paneLayout === 'split-h' ? 'bg-accent text-foreground' : 'text-muted-foreground',
                 )}
                 title="终端内左右双分屏"
+                aria-label="终端内左右双分屏"
               >
                 <Columns2 className="h-3 w-3" />
               </button>
@@ -932,6 +944,7 @@ export function SshWorkbench({
                   paneLayout === 'split-v' ? 'bg-accent text-foreground' : 'text-muted-foreground',
                 )}
                 title="终端内上下双分屏"
+                aria-label="终端内上下双分屏"
               >
                 <Rows2 className="h-3 w-3" />
               </button>
@@ -963,6 +976,7 @@ export function SshWorkbench({
                 onClick={() => setFontSize((s) => Math.max(10, s - 1))}
                 className="rounded p-1 text-muted-foreground hover:bg-muted"
                 title="缩小字号"
+                aria-label="缩小终端字号"
               >
                 <Minus className="h-3 w-3" />
               </button>
@@ -972,6 +986,7 @@ export function SshWorkbench({
                 onClick={() => setFontSize((s) => Math.min(20, s + 1))}
                 className="rounded p-1 text-muted-foreground hover:bg-muted"
                 title="放大字号"
+                aria-label="放大终端字号"
               >
                 <Plus className="h-3 w-3" />
               </button>

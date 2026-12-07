@@ -8,6 +8,7 @@ interface DialogProps {
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: string;
+  testId?: string;
   children: React.ReactNode;
   className?: string;
 }
@@ -17,6 +18,7 @@ export function Dialog({
   onOpenChange,
   title,
   description,
+  testId,
   children,
   className,
 }: DialogProps) {
@@ -49,6 +51,8 @@ export function Dialog({
       <div
         role="dialog"
         aria-modal="true"
+        aria-label={title}
+        data-testid={testId}
         className={cn(
           'relative z-50 flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-[12px] border border-border/85 bg-popover text-popover-foreground shadow-[0_24px_64px_-12px_rgba(0,0,0,0.62)] ring-1 ring-white/[0.07] animate-native-dialog',
           className,

@@ -709,6 +709,8 @@ export function OpsApprovalOverlay({
               variant="destructive"
               className="h-8 gap-1.5 px-3.5 text-xs"
               disabled={busy}
+              aria-label="拒绝执行该 AI 操作"
+              data-testid="ops-approve-deny"
               onClick={() => void handleDecision(card, 'deny')}
             >
               <X className="h-3.5 w-3.5" />
@@ -722,6 +724,8 @@ export function OpsApprovalOverlay({
                 className="h-8 gap-1.5 px-3 text-xs"
                 disabled={busy}
                 title="放行本次操作并在 24 小时内对同一资产的相同命令自动免审"
+                aria-label="放行本次并在 24 小时内免审"
+                data-testid="ops-approve-24h"
                 onClick={() => void handleDecision(card, 'allow_24h')}
               >
                 <Clock className="h-3.5 w-3.5" />
@@ -733,6 +737,8 @@ export function OpsApprovalOverlay({
               size="sm"
               className="h-8 gap-1.5 px-4 text-xs"
               disabled={busy}
+              aria-label="允许本次执行该 AI 操作"
+              data-testid="ops-approve-once"
               onClick={() => void handleDecision(card, 'allow_once')}
             >
               <Check className="h-3.5 w-3.5" />

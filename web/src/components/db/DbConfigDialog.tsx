@@ -249,6 +249,7 @@ export function DbConfigDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
+      testId={`dialog-${driverId}-config`}
       title={`${driverLabel} 连接配置 · ${asset.name}`}
       description={
         driverId === 'sqlite'
@@ -512,6 +513,8 @@ export function DbConfigDialog({
             variant="outline"
             className="h-8 text-xs"
             disabled={testingConn}
+            aria-label={`测试 ${asset.name} 连接`}
+            data-testid="conn-test"
             onClick={() => void handleTestConnection()}
           >
             {testingConn ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
@@ -523,11 +526,18 @@ export function DbConfigDialog({
               size="sm"
               variant="outline"
               className="h-8 text-xs"
+              data-testid="conn-cancel"
               onClick={() => onOpenChange(false)}
             >
               取消
             </Button>
-            <Button type="submit" size="sm" className="h-8 text-xs" disabled={savingConfig}>
+            <Button
+              type="submit"
+              size="sm"
+              className="h-8 text-xs"
+              data-testid="conn-save"
+              disabled={savingConfig}
+            >
               {savingConfig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
               保存并连接
             </Button>

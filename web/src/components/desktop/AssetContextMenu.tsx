@@ -18,6 +18,8 @@ export type ContextMenuEntry =
       type: 'item';
       id: string;
       label: string;
+      /** Stable semantic selector id (renders as data-testid="menu-<id>"). */
+      testId?: string;
       icon?: ReactNode;
       hint?: string;
       checked?: boolean;
@@ -30,6 +32,8 @@ export type ContextMenuEntry =
       type: 'submenu';
       id: string;
       label: string;
+      /** Stable semantic selector id (renders as data-testid="menu-<id>"). */
+      testId?: string;
       icon?: ReactNode;
       hint?: string;
       disabled?: boolean;
@@ -190,6 +194,11 @@ export function AssetContextMenu({
         <button
           key={entry.id}
           type="button"
+          role="menuitem"
+          aria-haspopup="menu"
+          aria-expanded={isOpen}
+          aria-label={entry.label}
+          data-testid={entry.testId ? `menu-${entry.testId}` : `menu-${entry.id}`}
           disabled={entry.disabled}
           onMouseDown={(e) => e.preventDefault()}
           onMouseEnter={(e) => {
@@ -230,6 +239,9 @@ export function AssetContextMenu({
       <button
         key={entry.id}
         type="button"
+        role="menuitem"
+        aria-label={entry.label}
+        data-testid={entry.testId ? `menu-${entry.testId}` : `menu-${entry.id}`}
         disabled={entry.disabled}
         onMouseDown={(e) => e.preventDefault()}
         onMouseEnter={() => {

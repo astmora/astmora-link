@@ -966,6 +966,8 @@ export function DesktopAssetsWorkspace({
       return (
         <button
           type="button"
+          aria-label={`打开 ${a.name} 数据库工作台`}
+          data-testid={`assets-connect-sql-${a.id}`}
           onClick={(e) => {
             e.stopPropagation();
             onOpenAssetOps(a, 'mysql');
@@ -981,6 +983,8 @@ export function DesktopAssetsWorkspace({
       return (
         <button
           type="button"
+          aria-label={`打开 ${a.name} Redis 工作台`}
+          data-testid={`assets-connect-redis-${a.id}`}
           onClick={(e) => {
             e.stopPropagation();
             onOpenAssetOps(a, 'redis');
@@ -996,6 +1000,8 @@ export function DesktopAssetsWorkspace({
       return (
         <button
           type="button"
+          aria-label={`打开 ${a.name} Docker 工作台`}
+          data-testid={`assets-connect-docker-${a.id}`}
           onClick={(e) => {
             e.stopPropagation();
             onOpenAssetOps(a, 'docker');
@@ -1011,6 +1017,8 @@ export function DesktopAssetsWorkspace({
       return (
         <button
           type="button"
+          aria-label={`打开 ${a.name} S3 工作台`}
+          data-testid={`assets-connect-s3-${a.id}`}
           onClick={(e) => {
             e.stopPropagation();
             onOpenAssetOps(a, 's3');
@@ -1026,6 +1034,8 @@ export function DesktopAssetsWorkspace({
       return (
         <button
           type="button"
+          aria-label={`打开 ${a.name} Elasticsearch 工作台`}
+          data-testid={`assets-connect-es-${a.id}`}
           onClick={(e) => {
             e.stopPropagation();
             onOpenAssetOps(a, 'elasticsearch');
@@ -1041,6 +1051,8 @@ export function DesktopAssetsWorkspace({
       return (
         <button
           type="button"
+          aria-label={`打开 ${a.name} SSH 终端`}
+          data-testid={`assets-connect-ssh-${a.id}`}
           onClick={(e) => {
             e.stopPropagation();
             onOpenAssetOps(a, 'ssh');
@@ -1057,6 +1069,8 @@ export function DesktopAssetsWorkspace({
         return (
           <button
             type="button"
+            aria-label={`查看 ${a.name} 详情`}
+            data-testid={`assets-view-${a.id}`}
             onClick={(e) => {
               e.stopPropagation();
               onOpenAssetTab(a);
@@ -1081,6 +1095,8 @@ export function DesktopAssetsWorkspace({
         return (
           <button
             type="button"
+            aria-label={`对 ${a.name} ${hasNativeStream ? '启动原生串流远程桌面' : '启动原生 RDP'}`}
+            data-testid={`assets-connect-remote-${a.id}`}
             disabled={launchingNativeId !== null}
             onClick={(e) => {
               e.stopPropagation();
@@ -1096,6 +1112,8 @@ export function DesktopAssetsWorkspace({
       return (
         <button
           type="button"
+          aria-label={`对 ${a.name} ${hasBuiltinStream(a) ? '打开 Web 串流' : '打开 Web 远控'}`}
+          data-testid={`assets-connect-web-${a.id}`}
           onClick={(e) => {
             e.stopPropagation();
             onOpenSmartWebControl(a);
@@ -1110,6 +1128,8 @@ export function DesktopAssetsWorkspace({
     return (
       <button
         type="button"
+        aria-label={`查看 ${a.name} 详情`}
+        data-testid={`assets-view-${a.id}`}
         onClick={(e) => {
           e.stopPropagation();
           onOpenAssetTab(a);
@@ -1363,6 +1383,16 @@ export function DesktopAssetsWorkspace({
             {a.online && headlessServer && !isServerConsole && !isSelfLoopAsset(a) && (
               <button
                 type="button"
+                aria-label={`对 ${a.name} ${
+                  canLaunchNativeRemote(a)
+                    ? hasNativeStream
+                      ? '启动原生串流远程桌面'
+                      : '启动原生 RDP'
+                    : hasBuiltinStream(a)
+                      ? '打开 Web 串流远程桌面'
+                      : '打开 Web 远控'
+                }`}
+                data-testid={`assets-remote-${a.id}`}
                 title={
                   canLaunchNativeRemote(a)
                     ? hasNativeStream
@@ -1389,6 +1419,8 @@ export function DesktopAssetsWorkspace({
             {a.online && !headlessServer && supportsSshWorkbench(a) && a.kind !== 'ssh' && (
               <button
                 type="button"
+                aria-label={`对 ${a.name} 打开 SSH 终端与 SFTP`}
+                data-testid={`assets-ssh-${a.id}`}
                 title="打开 SSH 终端与 SFTP"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -1402,6 +1434,8 @@ export function DesktopAssetsWorkspace({
             {!isServerConsole && a.online && supportsRdp(a) && (
               <button
                 type="button"
+                aria-label={`对 ${a.name} 拉起系统 RDP 远程桌面`}
+                data-testid={`assets-rdp-${a.id}`}
                 title="拉起系统 RDP 远程桌面"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -1415,6 +1449,8 @@ export function DesktopAssetsWorkspace({
             {!isServerConsole && a.online && isAndroidPhoneAsset(a) && (
               <button
                 type="button"
+                aria-label={`打开 ${a.name} 手机应用分身小窗`}
+                data-testid={`assets-android-apps-${a.id}`}
                 title="打开手机应用分身小窗"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -1427,6 +1463,8 @@ export function DesktopAssetsWorkspace({
             )}
             <button
               type="button"
+              aria-label={`在新标签页打开 ${a.name} 完整详情`}
+              data-testid={`assets-open-tab-${a.id}`}
               title="在新标签页打开完整详情"
               onClick={(e) => {
                 e.stopPropagation();
@@ -1562,6 +1600,8 @@ export function DesktopAssetsWorkspace({
                 e.stopPropagation();
                 onOpenAssetTab(a);
               }}
+              aria-label={`打开 ${a.name} 详情标签页`}
+              data-testid={`assets-open-tab-${a.id}`}
               title="打开详情标签页"
               className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
             >
@@ -1585,6 +1625,8 @@ export function DesktopAssetsWorkspace({
                 if (e.target.checked) setCheckedIds(displayAssets.map((a) => a.id));
                 else setCheckedIds([]);
               }}
+              aria-label="全选当前筛选资产"
+              data-testid="assets-batch-select-all"
               className="h-3.5 w-3.5 rounded border-border accent-primary"
               title="全选当前筛选资产"
             />
@@ -1662,6 +1704,7 @@ export function DesktopAssetsWorkspace({
       return {
         type: 'submenu',
         id: 'assign-group',
+        testId: 'assets-assign-group',
         label: '分配到分组',
         icon: <FolderInput className="h-3.5 w-3.5" />,
         items: subItems,
@@ -1711,6 +1754,7 @@ export function DesktopAssetsWorkspace({
       return {
         type: 'submenu',
         id: 'assign-tag',
+        testId: 'assets-assign-tag',
         label: '打标签',
         icon: <Tag className="h-3.5 w-3.5" />,
         items: subItems,
@@ -1739,6 +1783,7 @@ export function DesktopAssetsWorkspace({
         items.push({
           type: 'item',
           id: 'ws-new-group',
+          testId: 'assets-new-group',
           label: '新建资产分组…',
           icon: <FolderPlus className="h-3.5 w-3.5" />,
           onSelect: () => handleOpenCreateGroup(),
@@ -1746,6 +1791,7 @@ export function DesktopAssetsWorkspace({
         items.push({
           type: 'submenu',
           id: 'ws-quick-add',
+          testId: 'assets-quick-add',
           label: '快速接入服务端点',
           icon: <Plus className="h-3.5 w-3.5" />,
           items: QUICK_ADD_ITEMS.map((qItem) => ({
@@ -1767,6 +1813,7 @@ export function DesktopAssetsWorkspace({
         items.push({
           type: 'item',
           id: 'ws-ssh-import',
+          testId: 'assets-ssh-import',
           label: '批量导入 ~/.ssh/config…',
           icon: <Upload className="h-3.5 w-3.5" />,
           onSelect: () => onOpenSshImport(),
@@ -1775,6 +1822,7 @@ export function DesktopAssetsWorkspace({
           items.push({
             type: 'item',
             id: 'ws-issue-key',
+            testId: 'assets-issue-key',
             label: '签发终端入网码…',
             icon: <KeyRound className="h-3.5 w-3.5" />,
             onSelect: () => onOpenSystemTab('keys'),
@@ -1846,6 +1894,7 @@ export function DesktopAssetsWorkspace({
         items.push({
           type: 'item',
           id: 'grp-edit',
+          testId: 'groups-edit',
           label: '编辑分组与成员…',
           icon: <Pencil className="h-3.5 w-3.5" />,
           onSelect: () => handleOpenEditGroup(grp),
@@ -1853,6 +1902,7 @@ export function DesktopAssetsWorkspace({
         items.push({
           type: 'item',
           id: 'grp-create',
+          testId: 'groups-new',
           label: '新建资产分组…',
           icon: <FolderPlus className="h-3.5 w-3.5" />,
           onSelect: () => handleOpenCreateGroup(),
@@ -1861,6 +1911,7 @@ export function DesktopAssetsWorkspace({
         items.push({
           type: 'item',
           id: 'grp-delete',
+          testId: 'groups-delete',
           label: '删除分组…',
           icon: <Trash2 className="h-3.5 w-3.5" />,
           danger: true,
@@ -2065,6 +2116,7 @@ export function DesktopAssetsWorkspace({
     items.push({
       type: 'item',
       id: 'act-open-tab',
+      testId: 'assets-open-tab',
       label: '在新标签页打开详情',
       icon: <ExternalLink className="h-3.5 w-3.5" />,
       onSelect: () => onOpenAssetTab(a),
@@ -2176,6 +2228,7 @@ export function DesktopAssetsWorkspace({
       items.push({
         type: 'item',
         id: 'act-edit-asset',
+        testId: 'assets-edit',
         label: '编辑资产信息…',
         icon: <Pencil className="h-3.5 w-3.5" />,
         onSelect: () => setEditingAsset(a),
@@ -2183,6 +2236,7 @@ export function DesktopAssetsWorkspace({
       items.push({
         type: 'item',
         id: 'act-delete-asset',
+        testId: 'assets-delete',
         label: '删除资产…',
         icon: <Trash2 className="h-3.5 w-3.5" />,
         danger: true,
@@ -2220,6 +2274,8 @@ export function DesktopAssetsWorkspace({
           <button
             type="button"
             onClick={toggleGroupRail}
+            aria-label={groupRailOpen ? '隐藏左侧分组栏' : '展开左侧分组栏'}
+            data-testid={groupRailOpen ? 'assets-rail-hide' : 'assets-rail-show'}
             title={groupRailOpen ? '隐藏左侧分组栏' : '展开左侧分组栏'}
             className={cn(
               'hidden h-7 w-7 shrink-0 items-center justify-center rounded-md border transition-colors md:flex',
@@ -2247,6 +2303,8 @@ export function DesktopAssetsWorkspace({
               <button
                 key={f.id}
                 type="button"
+                aria-pressed={kindFilter === f.id}
+                data-testid={`assets-filter-${f.id}`}
                 onClick={() => onKindFilterChange(f.id)}
                 className={cn(
                   'inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 transition-colors',
@@ -2272,6 +2330,8 @@ export function DesktopAssetsWorkspace({
             <Input
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
+              aria-label="筛选资产"
+              data-testid="assets-search"
               placeholder="筛选名称、分组、标签、IP…"
               className="h-7 border-border/70 bg-background/70 pl-7 text-xs shadow-none focus-visible:bg-background"
             />
@@ -2285,6 +2345,8 @@ export function DesktopAssetsWorkspace({
           <button
             type="button"
             onClick={toggleGroupedView}
+            aria-label={groupedSections ? '切换为平铺视图' : '按分组折叠展示'}
+            data-testid="assets-grouped-toggle"
             title={groupedSections ? '切换为平铺视图' : '按分组折叠展示'}
             className={cn(
               'inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors',
@@ -2309,6 +2371,8 @@ export function DesktopAssetsWorkspace({
                   return !v;
                 });
               }}
+              aria-label={batchMode ? '退出批量管理' : '批量选择资产，快速分配分组或打标签'}
+              data-testid="assets-batch-toggle"
               title="批量选择资产，快速分配分组或打标签"
               className={cn(
                 'inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors',
@@ -2327,6 +2391,8 @@ export function DesktopAssetsWorkspace({
             <button
               type="button"
               onClick={() => toggleLayout('list')}
+              aria-label="紧凑列表视图"
+              data-testid="assets-layout-list"
               title="紧凑列表视图"
               className={cn(
                 'flex h-6 w-6 items-center justify-center rounded transition-colors',
@@ -2340,6 +2406,8 @@ export function DesktopAssetsWorkspace({
             <button
               type="button"
               onClick={() => toggleLayout('grid')}
+              aria-label="卡片网格视图"
+              data-testid="assets-layout-grid"
               title="卡片网格视图"
               className={cn(
                 'flex h-6 w-6 items-center justify-center rounded transition-colors',
@@ -2360,6 +2428,8 @@ export function DesktopAssetsWorkspace({
                 type="button"
                 size="sm"
                 className="h-7 gap-1 px-2.5 text-xs"
+                aria-label="快速接入服务端点"
+                data-testid="assets-add"
                 onClick={() => setAddMenuOpen((v) => !v)}
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -2375,6 +2445,7 @@ export function DesktopAssetsWorkspace({
                     <button
                       key={item.kind}
                       type="button"
+                      data-testid={`assets-add-${item.kind}`}
                       onClick={() => {
                         setAddMenuOpen(false);
                         onOpenQuickAdd(item.kind, item.port);
@@ -2396,6 +2467,7 @@ export function DesktopAssetsWorkspace({
                   <div className="my-1 border-t border-border/70" />
                   <button
                     type="button"
+                    data-testid="assets-add-ssh-import"
                     onClick={() => {
                       setAddMenuOpen(false);
                       onOpenSshImport();
@@ -2408,6 +2480,7 @@ export function DesktopAssetsWorkspace({
                   {!isLanRemote && (
                     <button
                       type="button"
+                      data-testid="assets-add-issue-key"
                       onClick={() => {
                         setAddMenuOpen(false);
                         onOpenSystemTab('keys');
@@ -2426,6 +2499,8 @@ export function DesktopAssetsWorkspace({
             <button
               type="button"
               onClick={toggleInspector}
+              aria-label={inspectorOpen ? '隐藏右侧检查器' : '展开右侧检查器'}
+              data-testid={inspectorOpen ? 'assets-inspector-hide' : 'assets-inspector-show'}
               title={inspectorOpen ? '隐藏右侧检查器' : '展开右侧检查器'}
               className="hidden h-7 w-7 items-center justify-center rounded-md border border-border/70 bg-sidebar/80 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground lg:flex"
             >
@@ -2920,7 +2995,10 @@ export function DesktopAssetsWorkspace({
           className="min-w-0 flex-1 overflow-y-auto"
         >
           {displayAssets.length === 0 ? (
-            <div className="flex h-full min-h-[260px] flex-col items-center justify-center gap-3 p-8 text-center text-xs text-muted-foreground">
+            <div
+              data-testid="assets-empty"
+              className="flex h-full min-h-[260px] flex-col items-center justify-center gap-3 p-8 text-center text-xs text-muted-foreground"
+            >
               <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-border/70 bg-sidebar">
                 <Laptop className="h-5 w-5 text-muted-foreground/75" />
               </div>
@@ -2945,6 +3023,7 @@ export function DesktopAssetsWorkspace({
                     size="sm"
                     variant="outline"
                     className="h-7 text-xs"
+                    data-testid="assets-empty-manage-group"
                     onClick={() => handleOpenEditGroup(activeGroupObj)}
                   >
                     <FolderPlus className="h-3.5 w-3.5" />
@@ -2955,6 +3034,7 @@ export function DesktopAssetsWorkspace({
                   type="button"
                   size="sm"
                   className="h-7 text-xs"
+                  data-testid="assets-empty-add-service"
                   onClick={() => onOpenQuickAdd('ssh', '22')}
                 >
                   <Plus className="h-3.5 w-3.5" />
@@ -2966,6 +3046,7 @@ export function DesktopAssetsWorkspace({
                     size="sm"
                     variant="outline"
                     className="h-7 text-xs"
+                    data-testid="assets-empty-show-all"
                     onClick={() => {
                       onGroupFilterChange('all');
                       setTagFilter(null);
@@ -2979,6 +3060,7 @@ export function DesktopAssetsWorkspace({
                     size="sm"
                     variant="outline"
                     className="h-7 text-xs"
+                    data-testid="assets-empty-issue-key"
                     onClick={() => onOpenSystemTab('keys')}
                   >
                     生成终端入网码
@@ -3008,6 +3090,8 @@ export function DesktopAssetsWorkspace({
                       <button
                         type="button"
                         onClick={() => toggleSectionCollapsed(sec.key)}
+                        aria-label={collapsed ? `展开分组 ${sec.title}` : `折叠分组 ${sec.title}`}
+                        data-testid={`assets-section-${sec.group?.id ?? 'default'}`}
                         className="flex min-w-0 flex-1 items-center gap-2 text-left"
                       >
                         {collapsed ? (
@@ -3035,6 +3119,8 @@ export function DesktopAssetsWorkspace({
                           <button
                             type="button"
                             onClick={() => handleOpenEditGroup(sec.group!)}
+                            aria-label={`编辑分组 ${sec.group!.name} 与成员`}
+                            data-testid={`groups-edit-${sec.group!.id}`}
                             className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[10.5px] text-muted-foreground hover:bg-accent hover:text-foreground"
                             title="编辑分组与成员"
                           >
@@ -3138,6 +3224,8 @@ export function DesktopAssetsWorkspace({
                           size="icon"
                           variant="ghost"
                           className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                          aria-label={`编辑资产 ${selectedAsset.name}`}
+                          data-testid="assets-edit"
                           title="编辑资产信息"
                           onClick={() => setEditingAsset(selectedAsset)}
                         >
@@ -3148,6 +3236,8 @@ export function DesktopAssetsWorkspace({
                           size="icon"
                           variant="ghost"
                           className="h-7 w-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                          aria-label={`删除资产 ${selectedAsset.name}`}
+                          data-testid="assets-delete"
                           title="删除资产"
                           onClick={() => setDeletingAsset(selectedAsset)}
                         >
@@ -3160,6 +3250,8 @@ export function DesktopAssetsWorkspace({
                       size="icon"
                       variant="ghost"
                       className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                      aria-label={`在独立标签页打开 ${selectedAsset.name}`}
+                      data-testid="assets-inspector-open-tab"
                       title="在独立标签页中打开"
                       onClick={() => onOpenAssetTab(selectedAsset)}
                     >
@@ -3182,6 +3274,8 @@ export function DesktopAssetsWorkspace({
                       size="sm"
                       className="h-8 w-full text-xs"
                       disabled={!selectedAsset.online}
+                      aria-label={`打开 ${selectedAsset.name} SSH 终端 / SFTP`}
+                      data-testid={`assets-connect-ssh-${selectedAsset.id}`}
                       onClick={() => onOpenAssetOps(selectedAsset, 'ssh')}
                     >
                       <Terminal className="h-3.5 w-3.5" />
@@ -3198,6 +3292,7 @@ export function DesktopAssetsWorkspace({
                       size="sm"
                       className="h-8 w-full text-xs"
                       disabled={!selectedAsset.online || launchingNativeId !== null}
+                      data-testid={`assets-connect-remote-${selectedAsset.id}`}
                       onClick={() =>
                         canLaunchNativeRemote(selectedAsset)
                           ? onLaunchNativeRemote(
@@ -3224,6 +3319,7 @@ export function DesktopAssetsWorkspace({
                       size="sm"
                       className="h-8 w-full text-xs"
                       disabled={!selectedAsset.online && selectedAsset.kind !== 'sqlite'}
+                      data-testid={`assets-connect-sql-${selectedAsset.id}`}
                       onClick={() => onOpenAssetOps(selectedAsset, 'mysql')}
                     >
                       <Database className="h-3.5 w-3.5" />
@@ -3236,6 +3332,7 @@ export function DesktopAssetsWorkspace({
                       type="button"
                       size="sm"
                       className="h-8 w-full text-xs"
+                      data-testid={`assets-connect-redis-${selectedAsset.id}`}
                       onClick={() => onOpenAssetOps(selectedAsset, 'redis')}
                     >
                       <Database className="h-3.5 w-3.5" />
@@ -3248,6 +3345,7 @@ export function DesktopAssetsWorkspace({
                       type="button"
                       size="sm"
                       className="h-8 w-full text-xs"
+                      data-testid={`assets-connect-docker-${selectedAsset.id}`}
                       onClick={() => onOpenAssetOps(selectedAsset, 'docker')}
                     >
                       <Layers className="h-3.5 w-3.5" />
@@ -3260,6 +3358,7 @@ export function DesktopAssetsWorkspace({
                       type="button"
                       size="sm"
                       className="h-8 w-full text-xs"
+                      data-testid={`assets-connect-s3-${selectedAsset.id}`}
                       onClick={() => onOpenAssetOps(selectedAsset, 's3')}
                     >
                       <Cloud className="h-3.5 w-3.5" />
@@ -3272,6 +3371,7 @@ export function DesktopAssetsWorkspace({
                       type="button"
                       size="sm"
                       className="h-8 w-full text-xs"
+                      data-testid={`assets-connect-es-${selectedAsset.id}`}
                       onClick={() => onOpenAssetOps(selectedAsset, 'elasticsearch')}
                     >
                       <Search className="h-3.5 w-3.5" />
@@ -3285,6 +3385,8 @@ export function DesktopAssetsWorkspace({
                       size="sm"
                       className="h-8 w-full text-xs"
                       disabled={!selectedAsset.online}
+                      aria-label={`打开 ${selectedAsset.name} SSH 终端 / SFTP`}
+                      data-testid={`assets-connect-ssh-${selectedAsset.id}`}
                       onClick={() => onOpenAssetOps(selectedAsset, 'ssh')}
                     >
                       <Terminal className="h-3.5 w-3.5" />
@@ -3329,6 +3431,8 @@ export function DesktopAssetsWorkspace({
                         variant="outline"
                         className="h-7 text-[11.5px]"
                         disabled={!selectedAsset.online}
+                        aria-label={`对 ${selectedAsset.name} 打开 Web 串流`}
+                        data-testid={`assets-web-stream-${selectedAsset.id}`}
                         onClick={() => onOpenWebStream(selectedAsset)}
                       >
                         <Globe className="h-3 w-3" />
@@ -3342,6 +3446,8 @@ export function DesktopAssetsWorkspace({
                           variant="outline"
                           className="h-7 text-[11.5px]"
                           disabled={!selectedAsset.online}
+                          aria-label={`对 ${selectedAsset.name} 拉起系统 RDP`}
+                          data-testid={`assets-rdp-${selectedAsset.id}`}
                           onClick={() => onOpenRdpModal(selectedAsset)}
                         >
                           <Monitor className="h-3 w-3" />
@@ -3357,6 +3463,8 @@ export function DesktopAssetsWorkspace({
                         variant="outline"
                         className="h-7 text-[11.5px]"
                         disabled={!selectedAsset.online}
+                        aria-label={`对 ${selectedAsset.name} 打开 SSH / SFTP`}
+                        data-testid={`assets-ssh-${selectedAsset.id}`}
                         onClick={() => onOpenAssetOps(selectedAsset, 'ssh')}
                       >
                         <Terminal className="h-3 w-3" />
@@ -3370,6 +3478,8 @@ export function DesktopAssetsWorkspace({
                         variant="outline"
                         className="h-7 border-sky-500/35 bg-sky-500/[0.08] text-[11.5px] text-sky-600 hover:bg-sky-500/15 dark:text-sky-300"
                         disabled={!selectedAsset.online}
+                        aria-label={`打开 ${selectedAsset.name} 应用分身小窗`}
+                        data-testid={`assets-android-apps-${selectedAsset.id}`}
                         onClick={() => onOpenAndroidApps(selectedAsset)}
                       >
                         <Layers className="h-3 w-3" />
@@ -3386,6 +3496,8 @@ export function DesktopAssetsWorkspace({
                         variant="outline"
                         className="h-7 text-[11.5px]"
                         disabled={!selectedAsset.online}
+                        aria-label={`对 ${selectedAsset.name} 打开轻量点控`}
+                        data-testid={`assets-light-control-${selectedAsset.id}`}
                         onClick={() => onOpenAssetControl(selectedAsset)}
                       >
                         轻量点控
@@ -3402,6 +3514,8 @@ export function DesktopAssetsWorkspace({
                         variant="outline"
                         className="h-7 text-[11.5px]"
                         disabled={!selectedAsset.online}
+                        aria-label={`在新标签页打开 ${selectedAsset.name} Web 串流`}
+                        data-testid={`assets-new-tab-stream-${selectedAsset.id}`}
                         onClick={() => onOpenWebStream(selectedAsset)}
                       >
                         <ExternalLink className="h-3 w-3" />
@@ -3417,6 +3531,8 @@ export function DesktopAssetsWorkspace({
                           size="sm"
                           variant="outline"
                           className="h-7 text-[11.5px]"
+                          aria-label={`打开 ${selectedAsset.name} ACP 管理`}
+                          data-testid={`assets-acp-${selectedAsset.id}`}
                           onClick={() => onOpenAssetAcp(selectedAsset)}
                         >
                           <Radar className="h-3 w-3 text-primary" />

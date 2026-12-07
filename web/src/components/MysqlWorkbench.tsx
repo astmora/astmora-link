@@ -573,6 +573,8 @@ export function MysqlWorkbench({
               size="sm"
               variant="ghost"
               className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+              aria-label="查看资产概览"
+              data-testid="db-back-overview"
               onClick={onBackToOverview}
               title="查看资产概览（保持当前工作台在线）"
             >
@@ -653,6 +655,8 @@ export function MysqlWorkbench({
             size="icon"
             variant="ghost"
             className="h-7 w-7"
+            aria-label={supportsRemoteRefresh ? '重新拉取并刷新库与表结构' : '刷新库与表结构'}
+            data-testid="db-refresh-schema"
             disabled={loadingDbs || loadingSchema}
             onClick={() => void refreshSchema()}
             title={supportsRemoteRefresh ? '重新拉取并刷新库与表结构' : '刷新库与表结构'}
@@ -693,6 +697,8 @@ export function MysqlWorkbench({
             size="sm"
             variant={activeConfigured ? 'outline' : 'default'}
             className="h-7 text-xs"
+            aria-label="打开数据库连接设置"
+            data-testid="conn-settings"
             onClick={() => {
               void loadCredentials();
               setSettingsOpen(true);
@@ -705,13 +711,19 @@ export function MysqlWorkbench({
       </div>
 
       {connError && (
-        <div className="flex items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+        <div
+          data-testid="conn-error"
+          role="alert"
+          className="flex items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
+        >
           <span className="truncate">{connError}</span>
           <Button
             type="button"
             size="sm"
             variant="outline"
             className="h-6 shrink-0 text-[11px]"
+            aria-label="打开连接设置检查配置"
+            data-testid="conn-error-settings"
             onClick={() => setSettingsOpen(true)}
           >
             检查连接配置

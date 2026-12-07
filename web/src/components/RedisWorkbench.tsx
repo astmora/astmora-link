@@ -931,6 +931,8 @@ export function RedisWorkbench({
               void loadCredentials();
               setSettingsOpen(true);
             }}
+            aria-label="打开 Redis 连接设置"
+            data-testid="conn-settings"
           >
             <Settings2 className="h-3 w-3" />
             连接设置
@@ -985,13 +987,19 @@ export function RedisWorkbench({
       </div>
 
       {connError && (
-        <div className="flex items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+        <div
+          data-testid="conn-error"
+          role="alert"
+          className="flex items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
+        >
           <span className="truncate">{connError}</span>
           <Button
             type="button"
             size="sm"
             variant="outline"
             className="h-6 text-[11px]"
+            aria-label="打开连接设置检查配置"
+            data-testid="conn-error-settings"
             onClick={() => setSettingsOpen(true)}
           >
             检查配置
