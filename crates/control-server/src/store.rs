@@ -1782,7 +1782,7 @@ impl ControlStore {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<AuditLogRecord>, ServerError> {
-        self.list_audit_logs_filtered(None, limit, offset, None, None)
+        self.list_audit_logs_filtered(None, limit, offset, None, None, None, None)
     }
 
     pub fn list_audit_logs_filtered(
@@ -1792,6 +1792,8 @@ impl ControlStore {
         offset: i64,
         asset_id: Option<&str>,
         event_prefix: Option<&str>,
+        since_secs: Option<i64>,
+        until_secs: Option<i64>,
     ) -> Result<Vec<AuditLogRecord>, ServerError> {
         let clamped_limit = limit.clamp(1, 2000);
         let clamped_offset = offset.max(0);
@@ -1806,6 +1808,8 @@ impl ControlStore {
              FROM audit_logs
              WHERE (?1 = '' OR asset_id = ?1)
                AND (?2 = '' OR event LIKE ?2)
+               AND (?6 IS NULL OR ts >= ?6)
+               AND (?7 IS NULL OR ts <= ?7)
                AND (
                     ?3 IS NULL
                     OR actor_id = ?3
@@ -1826,7 +1830,9 @@ impl ControlStore {
                 event_like,
                 account_id,
                 clamped_limit,
-                clamped_offset
+                clamped_offset,
+                since_secs,
+                until_secs
             ],
             |r| {
                 Ok(AuditLogRecord {
@@ -2933,6 +2939,96 @@ fn row_to_link_rule(r: &rusqlite::Row<'_>) -> rusqlite::Result<LinkRule> {
         effect: RuleEffect::parse(&eff_s).unwrap_or(RuleEffect::Deny),
         enabled: enabled_i != 0,
     })
+}
+
+#[cfg(test)]
+mod audit_filter_tests {
+    use super::*;
+    use astmora_control_proto::AssetKind;
+
+    fn seeded_store() -> (ControlStore, String, String) {
+        let store = ControlStore::open_in_memory("test.audit.filter").unwrap();
+        let acc = store.create_account("alice", "pass-1234", 1_000).unwrap();
+        let asset = store
+            .insert_asset(
+                &acc.id,
+                AssetKind::Ssh,
+                "edge-ssh",
+                "",
+                None,
+                false,
+                None,
+                None,
+                PortProtocol::Tcp,
+                &[],
+                &[],
+                1_000,
+            )
+            .unwrap();
+        // Three rows at t=100 / t=200 / t=300 with distinct events.
+        for (ts, event) in [(100, "ops.exec"), (200, "ops.exec"), (300, "connect_grant")] {
+            store
+                .record_audit(
+                    ts,
+                    event,
+                    Some(&acc.id),
+                    None,
+                    None,
+                    None,
+                    Some(&asset.id),
+                    None,
+                    Some(r#"{"assetName":"edge-ssh","decision":"allow"}"#),
+                )
+                .unwrap();
+        }
+        (store, acc.id, asset.id)
+    }
+
+    #[test]
+    fn audit_filters_by_since_and_until_bounds() {
+        let (store, acc, _asset) = seeded_store();
+        let rows = store
+            .list_audit_logs_filtered(Some(&acc), 100, 0, None, None, Some(150), Some(250))
+            .unwrap();
+        assert_eq!(rows.len(), 1, "only the t=200 row must match: {rows:?}");
+        assert_eq!(rows[0].ts, 200);
+    }
+
+    #[test]
+    fn audit_since_is_inclusive_lower_bound() {
+        let (store, acc, _asset) = seeded_store();
+        let rows = store
+            .list_audit_logs_filtered(Some(&acc), 100, 0, None, None, Some(100), Some(200))
+            .unwrap();
+        assert_eq!(rows.len(), 2, "ts=100 and ts=200 both match inclusively");
+    }
+
+    #[test]
+    fn audit_event_and_asset_filters_still_combine_with_time() {
+        let (store, acc, asset) = seeded_store();
+        let rows = store
+            .list_audit_logs_filtered(
+                Some(&acc),
+                100,
+                0,
+                Some(&asset),
+                Some("ops.exec"),
+                Some(0),
+                Some(199),
+            )
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].event, "ops.exec");
+    }
+
+    #[test]
+    fn audit_time_filter_without_bounds_returns_all() {
+        let (store, acc, _asset) = seeded_store();
+        let rows = store
+            .list_audit_logs_filtered(Some(&acc), 100, 0, None, None, None, None)
+            .unwrap();
+        assert_eq!(rows.len(), 3);
+    }
 }
 
 #[cfg(test)]

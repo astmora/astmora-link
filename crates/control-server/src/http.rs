@@ -2500,6 +2500,10 @@ struct AuditQuery {
     offset: Option<i64>,
     asset_id: Option<String>,
     event: Option<String>,
+    /// Inclusive lower bound on the event `ts` (unix seconds).
+    since: Option<i64>,
+    /// Inclusive upper bound on the event `ts` (unix seconds).
+    until: Option<i64>,
 }
 
 async fn api_list_audit(
@@ -2524,6 +2528,8 @@ async fn api_list_audit(
             offset,
             query.asset_id.as_deref(),
             query.event.as_deref(),
+            query.since,
+            query.until,
         )?
         .into_iter()
         .map(|r| AuditRowDto {

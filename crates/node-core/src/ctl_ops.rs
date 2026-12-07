@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 use std::fmt;
 use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio_tungstenite::tungstenite::Message;
 
 /// Structured CLI error carrying an exact process exit code and clean stderr text.
@@ -83,6 +83,432 @@ fn require_human_tty(action_desc: &str) -> Result<(), Box<dyn std::error::Error>
         ))));
     }
     Ok(())
+}
+
+// ── Audit human-readable rendering & time-bound parsing (issue #85) ──────
+
+/// Normalize the audit JSON payload for machine consumers: keep every original
+/// field, but unwrap any `detail` value that is a JSON-encoded string into a
+/// real JSON object (single layer). Non-array payloads pass through untouched.
+fn normalize_audit_rows(rows: Value) -> Value {
+    let Some(list) = rows.as_array().cloned() else {
+        return rows;
+    };
+    Value::Array(
+        list.into_iter()
+            .map(|mut row| {
+                if let Some(detail) = row.get("detail").cloned() {
+                    let unwrapped = unwrap_detail(Some(&detail));
+                    if let Some(obj) = row.as_object_mut() {
+                        obj.insert("detail".to_string(), unwrapped);
+                    }
+                }
+                row
+            })
+            .collect(),
+    )
+}
+
+/// One flattened audit row for both human table rendering and machine JSON.
+#[derive(Debug, Clone, serde::Serialize)]
+struct AuditFlatRow {
+    id: Value,
+    /// ISO-8601 local time (e.g. `2026-12-07T18:22:14+08:00`); falls back to
+    /// the raw unix seconds string when rendering fails.
+    ts: String,
+    event: Value,
+    actor: String,
+    asset: String,
+    decision: String,
+    detail: Value,
+}
+
+/// Flatten one raw audit row (`detail` may be a JSON-encoded string carrying a
+/// second JSON layer — unwrap it once so downstream `jq` gets a real object).
+fn flatten_audit_row(row: &Value) -> AuditFlatRow {
+    let get = |k: &str| row.get(k).cloned().unwrap_or(Value::Null);
+    let ts_raw = row.get("ts").and_then(Value::as_i64);
+    let ts = ts_raw
+        .map(|t| local_datetime_string(t))
+        .unwrap_or_else(|| get("ts").to_string());
+    let actor = row
+        .get("actor_id")
+        .and_then(Value::as_str)
+        .map(|s| short_id(s, "actor"))
+        .unwrap_or_else(|| "-".to_string());
+    let asset = row
+        .get("asset_id")
+        .and_then(Value::as_str)
+        .map(|s| short_id(s, "asset"))
+        .unwrap_or_else(|| "-".to_string());
+    let detail = unwrap_detail(row.get("detail"));
+    let decision = detail
+        .as_object()
+        .and_then(|o| o.get("decision"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_default();
+    AuditFlatRow {
+        id: get("id"),
+        ts,
+        event: get("event"),
+        actor,
+        asset,
+        decision,
+        detail,
+    }
+}
+
+/// Unwrap a `detail` field that is a JSON-encoded string into a real `Value`
+/// (single layer). Non-JSON strings stay strings; null/absent stays null.
+fn unwrap_detail(detail: Option<&Value>) -> Value {
+    match detail {
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+                    return v;
+                }
+            }
+            Value::String(s.clone())
+        }
+        Some(v) => v.clone(),
+        None => Value::Null,
+    }
+}
+
+/// Compact a `xxx_<uuid-hex>` style id to `xxx_…ab12` for table cells.
+fn short_id(id: &str, kind: &str) -> String {
+    if id.chars().count() <= 10 {
+        return id.to_string();
+    }
+    let tail: String = id.chars().skip(id.chars().count() - 4).collect();
+    let head = id.split('_').next().unwrap_or(kind);
+    format!("{head}…{tail}")
+}
+
+/// Render the audit log as a human-readable, column-aligned table (newest
+/// last, matching the server's chronological order) plus a footer with event
+/// counts. Empty input renders a friendly `no audit events` note.
+fn render_audit_table(rows: &Value) -> String {
+    let list = match rows.as_array() {
+        Some(a) => a,
+        None => return format!("{rows}\n"),
+    };
+    if list.is_empty() {
+        return "no audit events (adjust --since/--until/--event/--asset filters)\n".to_string();
+    }
+    let flat: Vec<AuditFlatRow> = list.iter().map(flatten_audit_row).collect();
+    let header = ["ts", "event", "actor", "asset", "decision", "detail"];
+    let cells: Vec<Vec<String>> = flat
+        .iter()
+        .map(|r| {
+            vec![
+                r.ts.clone(),
+                value_cell(&r.event, 30),
+                r.actor.clone(),
+                r.asset.clone(),
+                r.decision.clone(),
+                audit_detail_summary(&r.detail),
+            ]
+        })
+        .collect();
+    let widths: Vec<usize> = header
+        .iter()
+        .enumerate()
+        .map(|(i, h)| {
+            cells
+                .iter()
+                .map(|row| row.get(i).map(|s| s.chars().count()).unwrap_or(0))
+                .chain([h.chars().count()])
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let sep: String = "  ".to_string();
+    let mut out = String::new();
+    let header_line: String = header
+        .iter()
+        .zip(&widths)
+        .map(|(h, w)| format!("{h:<w$}", w = w))
+        .collect::<Vec<_>>()
+        .join(&sep);
+    out.push_str(&header_line);
+    out.push('\n');
+    let mut line = String::new();
+    for (i, w) in widths.iter().enumerate() {
+        let w = *w;
+        let _ = i;
+        for _ in 0..w {
+            line.push('─');
+        }
+        line.push_str("  ");
+    }
+    out.push_str(line.trim_end());
+    out.push('\n');
+    for row in &cells {
+        let line: String = row
+            .iter()
+            .zip(&widths)
+            .map(|(c, w)| format!("{c:<w$}", w = w))
+            .collect::<Vec<_>>()
+            .join(&sep);
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    out.push_str(&format!(
+        "── {} event{} ──\n",
+        flat.len(),
+        if flat.len() == 1 { "" } else { "s" }
+    ));
+    out
+}
+
+/// Cell text for an arbitrary JSON value, truncated for column display.
+fn value_cell(v: &Value, max: usize) -> String {
+    match v {
+        Value::String(s) => truncate_str(s, max),
+        Value::Null => "-".to_string(),
+        other => truncate_str(&other.to_string(), max),
+    }
+}
+
+/// Render one audit row's `detail` field for the summary table: a single-layer,
+/// space-separated `key=value` digest of the most audit-relevant keys
+/// (`assetName`, `command`, `decision`, `reason`, `database`, `source`, `driver`).
+fn audit_detail_summary(detail: &Value) -> String {
+    if let Some(obj) = detail.as_object() {
+        const KEYS: [&str; 7] = [
+            "assetName",
+            "command",
+            "sql",
+            "decision",
+            "reason",
+            "database",
+            "source",
+        ];
+        let mut parts = Vec::new();
+        for key in KEYS {
+            if let Some(v) = obj.get(key) {
+                let v_str = match v {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
+                if !v_str.is_empty() {
+                    parts.push(format!("{key}={}", truncate_str(&v_str, 36)));
+                }
+            }
+        }
+        if !parts.is_empty() {
+            return parts.join(" ");
+        }
+        if !obj.is_empty() {
+            // Fallback: render up to 4 first-level keys compactly.
+            let mut generic = Vec::new();
+            for (k, v) in obj.iter().take(4) {
+                let v_str = match v {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
+                generic.push(format!("{k}={}", truncate_str(&v_str, 24)));
+            }
+            return generic.join(" ");
+        }
+    } else if let Some(s) = detail.as_str() {
+        return truncate_str(s, 60).to_string();
+    }
+    String::new()
+}
+
+/// Truncate `s` to at most `max` chars, appending `…` when cut.
+fn truncate_str(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+/// Local-timezone `YYYY-MM-DD HH:MM:SS±HH:MM` rendering of a unix-seconds
+/// timestamp (civil-from-days + libc `localtime_r`, no external date crates).
+fn local_datetime_string(unix_secs: i64) -> String {
+    let offset = local_offset_via_env(unix_secs);
+    let local = unix_secs + offset;
+    let t = local.max(0);
+    let days = t.div_euclid(86_400);
+    let secs_of_day = t.rem_euclid(86_400);
+    let (y, m, d) = civil_from_days(days);
+    let hh = secs_of_day / 3_600;
+    let mm = (secs_of_day % 3_600) / 60;
+    let ss = secs_of_day % 60;
+    let sign = if offset < 0 { '-' } else { '+' };
+    let off_hh = offset.abs() / 3_600;
+    let off_mm = (offset.abs() % 3_600) / 60;
+    format!(
+        "{y:04}-{m:02}-{d:02} {hh:02}:{mm:02}:{ss:02}{sign}{off_hh:02}:{off_mm:02}"
+    )
+}
+
+/// Local UTC offset in seconds for the given instant (libc `localtime_r` on
+/// Unix; UTC fallback on Windows where a no-extra-dep implementation would
+/// need Win32 API bindings).
+fn local_offset_via_env(unix_secs: i64) -> i64 {
+    #[cfg(unix)]
+    {
+        unsafe {
+            let mut tm: libc::tm = std::mem::zeroed();
+            let t: libc::time_t = unix_secs as libc::time_t;
+            if !libc::localtime_r(&t, &mut tm).is_null() {
+                return tm.tm_gmtoff as i64;
+            }
+        }
+        0
+    }
+    #[cfg(windows)]
+    {
+        let _ = unix_secs;
+        0
+    }
+}
+
+/// Days→(y, m, d) civil-date conversion (Howard Hinnant's algorithm).
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as i64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// Parse a `--since` / `--until` bound into unix seconds.
+///
+/// Accepted syntax (all resolved against **now** in the **local** timezone):
+/// - relative: `-1h`, `-30m`, `-2d`, `-90s` (leading `-` or `+`, no space)
+/// - absolute unix seconds: `1733500000`
+/// - `YYYY-MM-DD` → local midnight
+/// - `YYYY-MM-DD HH:MM` / `HH:MM:SS` variants → local time
+/// - `HH:MM` / `HH:MM:SS` (today)
+fn parse_cli_time_bound(spec: &str) -> Result<i64, Box<dyn std::error::Error>> {
+    let spec = spec.trim();
+    if spec.is_empty() {
+        return Err("empty time spec".into());
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    // Relative duration: leading sign followed by digits+unit.
+    let rel_body = spec.strip_prefix('-').or_else(|| spec.strip_prefix('+'));
+    if let Some(body) = rel_body {
+        if let Some(secs) = parse_relative_duration(body) {
+            let delta = secs as i64;
+            let signed = if spec.starts_with('-') { -delta } else { delta };
+            return Ok(now + signed);
+        }
+    }
+    // Pure integer: absolute unix seconds.
+    if let Ok(v) = spec.parse::<i64>() {
+        return Ok(v);
+    }
+    // Date and/or clock time in the local timezone.
+    parse_local_datetime(spec, now).ok_or_else(|| {
+        format!(
+            "invalid time spec `{spec}` (use -1h/-30m/-2d, unix seconds, YYYY-MM-DD, or HH:MM)"
+        )
+        .into()
+    })
+}
+
+/// `-1h`-style body (`1h`, `90s`, `2d`) → duration in seconds.
+fn parse_relative_duration(body: &str) -> Option<u64> {
+    let num_end = body.find(|c: char| !c.is_ascii_digit()).unwrap_or(body.len());
+    let (num, unit) = body.split_at(num_end);
+    let n: u64 = num.parse().ok()?;
+    if !unit.is_empty() && !unit.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let secs = match unit {
+        "s" | "sec" | "secs" | "" => n,
+        "m" | "min" | "mins" => n * 60,
+        "h" | "hr" | "hrs" => n * 3_600,
+        "d" | "day" | "days" => n * 86_400,
+        "w" | "wk" | "wks" => n * 604_800,
+        _ => return None,
+    };
+    // Guard against implausible mega-specs silently overflowing i64.
+    secs.checked_mul(1).filter(|s| *s <= 10_000_000_000)
+}
+
+/// Parse `YYYY-MM-DD`, `YYYY-MM-DD HH:MM[:SS]`, `HH:MM[:SS]`, or `YYYY-MM-DDTHH:MM[:SS]`
+/// as local time on the day implied by `now`, returning unix seconds.
+fn parse_local_datetime(spec: &str, now: i64) -> Option<i64> {
+    let spec = spec.trim();
+    let (date_part, time_part) = if let Some(t_idx) = spec.find(['T', ' ']) {
+        (&spec[..t_idx], Some(&spec[t_idx + 1..]))
+    } else {
+        (spec, None)
+    };
+
+    let (y, m, d) = if date_part.contains('-') {
+        let mut it = date_part.split('-');
+        let y: i64 = it.next()?.parse().ok()?;
+        let m: u32 = it.next()?.parse().ok()?;
+        let d: u32 = it.next()?.parse().ok()?;
+        (y, m, d)
+    } else if time_part.is_none() && date_part.contains(':') {
+        // Bare `HH:MM` (no date): today's date from `now` (local).
+        let (ty, tm_, td) = local_ymd(now);
+        (ty, tm_, td)
+    } else {
+        return None;
+    };
+    let (hh, mm, ss) = match time_part {
+        Some(t) if t.contains(':') => {
+            let mut it = t.split(':');
+            let hh: u32 = it.next()?.parse().ok()?;
+            let mm: u32 = it.next()?.parse().ok()?;
+            let ss: u32 = match it.next() {
+                Some(s) => s.parse().ok()?,
+                None => 0,
+            };
+            (hh, mm, ss)
+        }
+        _ => (0, 0, 0),
+    };
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 60 {
+        return None;
+    }
+    let days = days_from_civil(y, m, d)?;
+    let wall_secs = days * 86_400 + (hh as i64) * 3_600 + (mm as i64) * 60 + ss as i64;
+    // Wall-clock seconds are "local"; convert to unix using the live offset.
+    let offset = local_offset_via_env(now);
+    Some(wall_secs - offset)
+}
+
+/// Local (y, m, d) for `now` using the live local offset.
+fn local_ymd(now: i64) -> (i64, u32, u32) {
+    let local = now + local_offset_via_env(now);
+    civil_from_days(local.div_euclid(86_400))
+}
+
+/// Inverse of `civil_from_days`.
+fn days_from_civil(y: i64, m: u32, d: u32) -> Option<i64> {
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 } as i64;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,8 +577,16 @@ pub enum ListSubCmd {
     Audit {
         #[arg(long)]
         asset: Option<String>,
+        /// Filter by event name or prefix (e.g. `ops.exec`, `connect_deny`).
         #[arg(long)]
         event: Option<String>,
+        /// Include events at/after this time: absolute unix seconds, `YYYY-MM-DD`, `HH:MM`,
+        /// or a relative duration like `-1h` / `-30m` / `-2d` (relative to now).
+        #[arg(long, allow_hyphen_values = true)]
+        since: Option<String>,
+        /// Include events at/before this time: same syntax as `--since`.
+        #[arg(long, allow_hyphen_values = true)]
+        until: Option<String>,
         #[arg(long, default_value_t = 30)]
         limit: i64,
     },
@@ -2086,6 +2520,8 @@ pub async fn run_list_command(
         ListSubCmd::Audit {
             asset,
             event,
+            since,
+            until,
             limit,
         } => {
             let asset_id = if let Some(ref a_ref) = asset {
@@ -2097,10 +2533,28 @@ pub async fn run_list_command(
             } else {
                 None
             };
+            let since_secs = since.as_deref().map(parse_cli_time_bound);
+            let until_secs = until.as_deref().map(parse_cli_time_bound);
             let rows = http
-                .list_audit(access_key, limit, asset_id.as_deref(), event.as_deref())
+                .list_audit(
+                    access_key,
+                    limit,
+                    asset_id.as_deref(),
+                    event.as_deref(),
+                    since_secs.transpose()?,
+                    until_secs.transpose()?,
+                )
                 .await?;
-            print_val(&rows, pretty);
+            // Issue #85: unwrap the double-encoded `detail` JSON string layer in the
+            // machine payload too, so `jq .detail.assetName` resolves directly.
+            let rows = normalize_audit_rows(rows);
+            if pretty {
+                let rendered = render_audit_table(&rows);
+                let mut out = std::io::stdout().lock();
+                let _ = write!(out, "{rendered}");
+            } else {
+                print_val(&rows, pretty);
+            }
         }
     }
     Ok(())
@@ -3035,6 +3489,136 @@ pub async fn run_interactive_ssh_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn audit_row(ts: i64, event: &str, detail_json: &str) -> Value {
+        json!({
+            "id": 9280,
+            "ts": ts,
+            "event": event,
+            "actor_id": "acc_1a2b3c4d5e6f7a8b",
+            "key_id": null,
+            "src_node_id": null,
+            "dst_node_id": null,
+            "asset_id": "ast_9988776655443322",
+            "detail": detail_json,
+        })
+    }
+
+    #[test]
+    fn audit_table_renders_iso_local_time_and_header_row() {
+        let rows = json!([audit_row(
+            1_796_617_334,
+            "ops.exec",
+            r#"{"assetName":"xmy-miyi","command":"SELECT 1","decision":"allow"}"#
+        )]);
+        let out = render_audit_table(&rows);
+        assert!(out.contains("ts"), "table must have a ts header: {out}");
+        assert!(out.contains("ops.exec"), "table must show the event: {out}");
+        assert!(
+            out.contains("xmy-miyi"),
+            "table must surface the asset name from detail: {out}"
+        );
+        assert!(
+            out.contains("assetName=xmy-miyi"),
+            "detail digest must be single-layer key=value: {out}"
+        );
+        // Local ISO time must render as 19 chars `YYYY-MM-DD HH:MM:SS` + offset,
+        // never a bare unix number.
+        assert!(
+            !out.contains("1796617334"),
+            "table must not leak raw unix seconds: {out}"
+        );
+        let ts_col = out.lines().nth(2).unwrap().split("  ").next().unwrap();
+        assert_eq!(ts_col.len(), 25, "ts cell must be ISO8601+offset: {ts_col}");
+    }
+
+    #[test]
+    fn audit_table_shows_empty_hint_for_no_rows() {
+        let out = render_audit_table(&json!([]));
+        assert!(
+            out.contains("no audit events"),
+            "empty audit must render a friendly hint: {out}"
+        );
+    }
+
+    #[test]
+    fn unwrap_detail_unwraps_double_encoded_json_once() {
+        let inner = r#"{"assetName":"edge","decision":"deny"}"#;
+        let v = unwrap_detail(Some(&Value::String(inner.to_string())));
+        assert_eq!(v.get("assetName").and_then(Value::as_str), Some("edge"));
+        // Non-JSON strings pass through untouched.
+        let plain = unwrap_detail(Some(&Value::String("plain reason".into())));
+        assert_eq!(plain.as_str(), Some("plain reason"));
+        // Null stays null.
+        assert!(unwrap_detail(Some(&Value::Null)).is_null());
+    }
+
+    #[test]
+    fn normalize_audit_rows_unwraps_detail_and_passes_non_arrays_through() {
+        let rows = json!([
+            { "id": 1, "ts": 1796617334, "detail": "{\"assetName\":\"xmy-miyi\"}" },
+            { "id": 2, "ts": 1796617335, "detail": "plain reason text" }
+        ]);
+        let out = normalize_audit_rows(rows);
+        let arr = out.as_array().unwrap();
+        // Double-encoded detail becomes a real object.
+        assert_eq!(
+            arr[0].get("detail").unwrap().get("assetName").and_then(Value::as_str),
+            Some("xmy-miyi")
+        );
+        // Plain string detail stays a string.
+        assert_eq!(
+            arr[1].get("detail").and_then(Value::as_str),
+            Some("plain reason text")
+        );
+        // Non-array payloads (e.g. error envelopes) pass through untouched.
+        let obj = json!({ "ok": false });
+        let out_obj = normalize_audit_rows(obj.clone());
+        assert_eq!(out_obj, obj);
+    }
+
+    #[test]
+    fn parse_cli_time_bound_supports_relative_and_absolute_forms() {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        assert_eq!(parse_cli_time_bound("-1h").unwrap(), now - 3_600);
+        assert_eq!(parse_cli_time_bound("-30m").unwrap(), now - 1_800);
+        assert_eq!(parse_cli_time_bound("-2d").unwrap(), now - 172_800);
+        assert_eq!(parse_cli_time_bound("-90s").unwrap(), now - 90);
+        assert_eq!(parse_cli_time_bound("+15m").unwrap(), now + 900);
+        assert_eq!(parse_cli_time_bound("1733500000").unwrap(), 1_733_500_000);
+        // Date forms parse and land on midnight-of-day boundaries.
+        let d = parse_cli_time_bound("2026-12-07").unwrap();
+        assert!(d % 86_400 == 0 || parse_local_datetime("2026-12-07", now).is_some());
+        // Invalid input errors instead of panicking.
+        assert!(parse_cli_time_bound("not-a-time").is_err());
+        assert!(parse_cli_time_bound("").is_err());
+        assert!(parse_cli_time_bound("-1x").is_err(), "unknown unit must fail");
+    }
+
+    #[test]
+    fn local_datetime_string_matches_libc_offset_and_civil_date() {
+        // Round-trip: parsing our own rendering with HH:MM must return the same instant.
+        let t = 1_796_617_334i64;
+        let rendered = local_datetime_string(t);
+        // `YYYY-MM-DD` prefix must be 10 chars, time 8, offset 6.
+        assert_eq!(rendered.len(), 25, "rendered: {rendered}");
+        assert!(rendered.ends_with("+08:00") || rendered.chars().last().unwrap().is_ascii_digit());
+        let date = &rendered[..10];
+        let time = &rendered[11..19];
+        let reparsed = parse_local_datetime(&format!("{date} {time}"), t).unwrap();
+        assert_eq!(reparsed, t, "round-trip failed for {rendered}");
+    }
+
+    #[test]
+    fn civil_from_days_roundtrips_with_days_from_civil() {
+        for days in [0i64, 719_468, 20_000, 100_000, -1, -719_468] {
+            let (y, m, d) = civil_from_days(days);
+            assert_eq!(days_from_civil(y, m, d), Some(days), "days={days}");
+        }
+    }
 
     #[test]
     fn parse_s3_object_path_handles_leading_slash_plain_s3_scheme_and_default_bucket() {

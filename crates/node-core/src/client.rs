@@ -894,6 +894,8 @@ impl HttpControlClient {
         limit: i64,
         asset_id: Option<&str>,
         event: Option<&str>,
+        since_secs: Option<i64>,
+        until_secs: Option<i64>,
     ) -> Result<Value, NodeCoreError> {
         let mut query: Vec<(&str, String)> = vec![("limit", limit.to_string())];
         if let Some(a) = asset_id.map(str::trim).filter(|s| !s.is_empty()) {
@@ -901,6 +903,12 @@ impl HttpControlClient {
         }
         if let Some(e) = event.map(str::trim).filter(|s| !s.is_empty()) {
             query.push(("event", e.to_owned()));
+        }
+        if let Some(s) = since_secs {
+            query.push(("since", s.to_string()));
+        }
+        if let Some(u) = until_secs {
+            query.push(("until", u.to_string()));
         }
         let resp = self
             .http
