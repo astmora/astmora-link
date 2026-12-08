@@ -155,6 +155,7 @@ pub(crate) fn parse_session_capabilities(value: &Value) -> CachedAgentCapabiliti
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
     {
+        caps.current_session_mode = Some(current.to_owned());
         caps.current_mode = Some(current.to_owned());
     }
     if let Some(modes) = value
@@ -174,10 +175,12 @@ pub(crate) fn parse_session_capabilities(value: &Value) -> CachedAgentCapabiliti
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .unwrap_or(id);
-            caps.modes.push(AcpOptionItem {
+            let opt_item = AcpOptionItem {
                 id: id.to_owned(),
                 name: name.to_owned(),
-            });
+            };
+            caps.session_modes.push(opt_item.clone());
+            caps.modes.push(opt_item);
         }
     }
 
@@ -215,7 +218,30 @@ pub(crate) fn parse_session_capabilities(value: &Value) -> CachedAgentCapabiliti
                 if let Some(choices) = opt.get("options").and_then(Value::as_array) {
                     push_config_options(&mut caps.modes, choices);
                 }
+            } else if opt_id == "permissionMode" || category == "_permission" {
+                if !opt_id.is_empty() {
+                    caps.permission_config_id = Some(opt_id.to_owned());
+                }
+                if let Some(curr) = opt
+                    .get("currentValue")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    caps.current_permission_mode = Some(curr.to_owned());
+                }
+                if let Some(choices) = opt.get("options").and_then(Value::as_array) {
+                    push_config_options(&mut caps.permission_modes, choices);
+                    push_config_options(&mut caps.modes, choices);
+                }
             }
+        }
+    }
+
+    if caps.current_session_mode.as_deref() == Some("plan") {
+        caps.current_mode = Some("plan".to_owned());
+    } else if let Some(perm) = caps.current_permission_mode.as_ref() {
+        if perm != "default" || caps.current_session_mode.is_none() {
+            caps.current_mode = Some(perm.clone());
         }
     }
 

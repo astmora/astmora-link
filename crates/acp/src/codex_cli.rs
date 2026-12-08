@@ -529,6 +529,7 @@ pub(crate) fn discover_codex_cli_capabilities_from(
         models,
         current_mode: Some("auto".into()),
         current_model,
+        ..CachedAgentCapabilities::default()
     }
 }
 

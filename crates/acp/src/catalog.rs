@@ -76,6 +76,18 @@ impl AcpCatalog {
             opt("acceptEdits", "自动接受编辑"),
             opt("bypassPermissions", "完全访问"),
         ];
+        let antigravity_modes = vec![
+            opt("plan", "规划模式(只读)"),
+            opt("default", "默认"),
+            opt("accept-edits", "自动接受编辑"),
+            opt("auto", "自动执行"),
+        ];
+        let mcode_modes = vec![
+            opt("plan", "规划(只读)"),
+            opt("default", "默认"),
+            opt("auto", "自动执行"),
+            opt("bypassPermissions", "完全访问"),
+        ];
 
         let (claude_program, claude_transport, claude_source) = match resolve_env_or_path(
             "ASTMORA_ACP_CLAUDE_BIN",
@@ -124,6 +136,17 @@ impl AcpCatalog {
                 source: codex_source.into(),
             },
             AcpAgentSpec {
+                id: "antigravity".into(),
+                name: "Antigravity".into(),
+                program: resolve_env_or_path("ASTMORA_ACP_ANTIGRAVITY_BIN", &["agy"]),
+                args: with_prefix(&["acp"], env_args("ASTMORA_ACP_ANTIGRAVITY_ARGS")),
+                env: HashMap::new(),
+                handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
+                default_modes: antigravity_modes,
+                transport: AcpTransport::AcpStdio,
+                source: "builtin".into(),
+            },
+            AcpAgentSpec {
                 id: "gemini".into(),
                 name: "Gemini CLI".into(),
                 program: resolve_env_or_path("ASTMORA_ACP_GEMINI_BIN", &["gemini"]),
@@ -131,6 +154,17 @@ impl AcpCatalog {
                 env: HashMap::new(),
                 handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
                 default_modes: Vec::new(),
+                transport: AcpTransport::AcpStdio,
+                source: "builtin".into(),
+            },
+            AcpAgentSpec {
+                id: "mcode".into(),
+                name: "MiniMax Code".into(),
+                program: resolve_env_or_path("ASTMORA_ACP_MCODE_BIN", &["mcode"]),
+                args: with_prefix(&["acp"], env_args("ASTMORA_ACP_MCODE_ARGS")),
+                env: HashMap::new(),
+                handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
+                default_modes: mcode_modes,
                 transport: AcpTransport::AcpStdio,
                 source: "builtin".into(),
             },
@@ -155,8 +189,10 @@ impl AcpCatalog {
     pub fn get(&self, id: &str) -> Option<&AcpAgentSpec> {
         let lowered = id.trim().to_ascii_lowercase();
         let needle = match lowered.as_str() {
+            "agy" => "antigravity",
             "claude-code" | "claude_code" | "claudecode" => "claude",
             "codex-acp" | "codex_acp" => "codex",
+            "minimax-code" | "minimax_code" | "minimaxcode" => "mcode",
             other => other,
         };
         self.specs

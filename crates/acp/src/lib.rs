@@ -211,11 +211,26 @@ impl AcpRuntime {
         if !caps.modes.is_empty() {
             entry.modes = caps.modes;
         }
+        if !caps.session_modes.is_empty() {
+            entry.session_modes = caps.session_modes;
+        }
+        if caps.permission_config_id.is_some() {
+            entry.permission_config_id = caps.permission_config_id;
+        }
+        if !caps.permission_modes.is_empty() {
+            entry.permission_modes = caps.permission_modes;
+        }
         if !caps.models.is_empty() {
             entry.models = caps.models;
         }
         if caps.current_mode.is_some() {
             entry.current_mode = caps.current_mode;
+        }
+        if caps.current_session_mode.is_some() {
+            entry.current_session_mode = caps.current_session_mode;
+        }
+        if caps.current_permission_mode.is_some() {
+            entry.current_permission_mode = caps.current_permission_mode;
         }
         if caps.current_model.is_some() {
             entry.current_model = caps.current_model;

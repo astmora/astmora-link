@@ -48,6 +48,8 @@ pub(crate) struct LiveAcpSession {
     pub loaded_existing: bool,
     pub clean_cancel: bool,
     pub current_mode: Option<String>,
+    pub current_session_mode: Option<String>,
+    pub current_permission_mode: Option<String>,
     pub current_model: Option<String>,
     pub discovered_caps: CachedAgentCapabilities,
     terminals: HashMap<String, HostedTerminal>,
@@ -140,6 +142,8 @@ impl LiveAcpSession {
             loaded_existing: false,
             clean_cancel: false,
             current_mode: None,
+            current_session_mode: None,
+            current_permission_mode: None,
             current_model: None,
             discovered_caps: CachedAgentCapabilities::default(),
             terminals: HashMap::new(),
@@ -218,38 +222,7 @@ impl LiveAcpSession {
             .filter(|id| !id.is_empty());
 
         if let Some(saved_id) = existing {
-            if supports_load {
-                let load_result = tokio::time::timeout(
-                    handshake_timeout,
-                    live.rpc_call(
-                        "session/load",
-                        json!({
-                            "sessionId": saved_id,
-                            "cwd": cwd.to_string_lossy(),
-                            "mcpServers": mcp_json,
-                        }),
-                        cancel.as_deref_mut(),
-                    ),
-                )
-                .await;
-
-                match load_result {
-                    Ok(Ok(loaded)) => {
-                        live.session_id = saved_id.to_owned();
-                        live.loaded_existing = true;
-                        live.absorb_session_metadata(&loaded);
-                    }
-                    Ok(Err(AcpError::Stopped)) => return Err(AcpError::Stopped),
-                    Ok(Err(error)) => {
-                        tracing::warn!(%error, session_id = %saved_id, "acp session/load failed");
-                    }
-                    Err(_) => {
-                        tracing::warn!(session_id = %saved_id, "acp session/load timed out");
-                    }
-                }
-            }
-
-            if live.session_id.is_empty() && supports_resume {
+            if supports_resume {
                 let resume_result = tokio::time::timeout(
                     handshake_timeout,
                     live.rpc_call(
@@ -281,6 +254,37 @@ impl LiveAcpSession {
                     }
                     Err(_) => {
                         tracing::warn!(session_id = %saved_id, "acp session/resume timed out");
+                    }
+                }
+            }
+
+            if live.session_id.is_empty() && supports_load {
+                let load_result = tokio::time::timeout(
+                    handshake_timeout,
+                    live.rpc_call(
+                        "session/load",
+                        json!({
+                            "sessionId": saved_id,
+                            "cwd": cwd.to_string_lossy(),
+                            "mcpServers": mcp_json,
+                        }),
+                        cancel.as_deref_mut(),
+                    ),
+                )
+                .await;
+
+                match load_result {
+                    Ok(Ok(loaded)) => {
+                        live.session_id = saved_id.to_owned();
+                        live.loaded_existing = true;
+                        live.absorb_session_metadata(&loaded);
+                    }
+                    Ok(Err(AcpError::Stopped)) => return Err(AcpError::Stopped),
+                    Ok(Err(error)) => {
+                        tracing::warn!(%error, session_id = %saved_id, "acp session/load failed");
+                    }
+                    Err(_) => {
+                        tracing::warn!(session_id = %saved_id, "acp session/load timed out");
                     }
                 }
             }
@@ -343,17 +347,38 @@ impl LiveAcpSession {
         if caps.current_mode.is_some() {
             self.current_mode = caps.current_mode.clone();
         }
+        if caps.current_session_mode.is_some() {
+            self.current_session_mode = caps.current_session_mode.clone();
+        }
+        if caps.current_permission_mode.is_some() {
+            self.current_permission_mode = caps.current_permission_mode.clone();
+        }
         if caps.current_model.is_some() {
             self.current_model = caps.current_model.clone();
         }
         if !caps.modes.is_empty() {
             self.discovered_caps.modes = caps.modes;
         }
+        if !caps.session_modes.is_empty() {
+            self.discovered_caps.session_modes = caps.session_modes;
+        }
+        if caps.permission_config_id.is_some() {
+            self.discovered_caps.permission_config_id = caps.permission_config_id;
+        }
+        if !caps.permission_modes.is_empty() {
+            self.discovered_caps.permission_modes = caps.permission_modes;
+        }
         if !caps.models.is_empty() {
             self.discovered_caps.models = caps.models;
         }
         if caps.current_mode.is_some() {
             self.discovered_caps.current_mode = caps.current_mode;
+        }
+        if caps.current_session_mode.is_some() {
+            self.discovered_caps.current_session_mode = caps.current_session_mode;
+        }
+        if caps.current_permission_mode.is_some() {
+            self.discovered_caps.current_permission_mode = caps.current_permission_mode;
         }
         if caps.current_model.is_some() {
             self.discovered_caps.current_model = caps.current_model;
@@ -390,7 +415,109 @@ impl LiveAcpSession {
         };
 
         if let Some(mode) = target_mode {
-            if self.current_mode.as_deref() != Some(mode) {
+            let has_split_perm = self.discovered_caps.permission_config_id.is_some()
+                && !self.discovered_caps.permission_modes.is_empty();
+            if has_split_perm {
+                let perm_cfg_id = self
+                    .discovered_caps
+                    .permission_config_id
+                    .clone()
+                    .unwrap_or_else(|| "permissionMode".to_owned());
+                let in_session_modes = self
+                    .discovered_caps
+                    .session_modes
+                    .iter()
+                    .any(|m| m.id == mode);
+                let in_perm_modes = self
+                    .discovered_caps
+                    .permission_modes
+                    .iter()
+                    .any(|m| m.id == mode);
+
+                let desired_session_mode = if in_session_modes {
+                    Some(mode)
+                } else if in_perm_modes
+                    && self.current_session_mode.as_deref() != Some("default")
+                    && self
+                        .discovered_caps
+                        .session_modes
+                        .iter()
+                        .any(|m| m.id == "default")
+                {
+                    Some("default")
+                } else {
+                    None
+                };
+
+                if let Some(sm) = desired_session_mode {
+                    if self.current_session_mode.as_deref() != Some(sm) {
+                        match tokio::time::timeout(
+                            Duration::from_secs(5),
+                            self.rpc_call(
+                                "session/set_mode",
+                                json!({
+                                    "sessionId": self.session_id,
+                                    "modeId": sm,
+                                }),
+                                cancel.as_deref_mut(),
+                            ),
+                        )
+                        .await
+                        {
+                            Ok(Ok(_)) => {
+                                self.current_session_mode = Some(sm.to_owned());
+                                if in_session_modes && !in_perm_modes {
+                                    self.current_mode = Some(mode.to_owned());
+                                }
+                            }
+                            Ok(Err(AcpError::Stopped)) => return Err(AcpError::Stopped),
+                            Ok(Err(error)) => {
+                                tracing::debug!(%error, mode = sm, "acp session/set_mode ignored");
+                            }
+                            Err(_) => {
+                                tracing::debug!(mode = sm, "acp session/set_mode timed out");
+                            }
+                        }
+                    } else if in_session_modes && !in_perm_modes {
+                        self.current_mode = Some(mode.to_owned());
+                    }
+                }
+
+                if in_perm_modes {
+                    if self.current_permission_mode.as_deref() != Some(mode) {
+                        match tokio::time::timeout(
+                            Duration::from_secs(5),
+                            self.rpc_call(
+                                "session/set_config_option",
+                                json!({
+                                    "sessionId": self.session_id,
+                                    "configId": perm_cfg_id,
+                                    "value": mode,
+                                }),
+                                cancel.as_deref_mut(),
+                            ),
+                        )
+                        .await
+                        {
+                            Ok(Ok(_)) => {
+                                self.current_permission_mode = Some(mode.to_owned());
+                                if self.current_session_mode.as_deref() != Some("plan") {
+                                    self.current_mode = Some(mode.to_owned());
+                                }
+                            }
+                            Ok(Err(AcpError::Stopped)) => return Err(AcpError::Stopped),
+                            Ok(Err(error)) => {
+                                tracing::debug!(%error, mode, "acp permission config override ignored");
+                            }
+                            Err(_) => {
+                                tracing::debug!(mode, "acp permission config override timed out");
+                            }
+                        }
+                    } else if self.current_session_mode.as_deref() != Some("plan") {
+                        self.current_mode = Some(mode.to_owned());
+                    }
+                }
+            } else if self.current_mode.as_deref() != Some(mode) {
                 match tokio::time::timeout(
                     Duration::from_secs(5),
                     self.rpc_call(

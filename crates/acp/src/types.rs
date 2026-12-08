@@ -52,8 +52,13 @@ pub struct AcpAgentInfo {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CachedAgentCapabilities {
     pub modes: Vec<AcpOptionItem>,
+    pub session_modes: Vec<AcpOptionItem>,
+    pub permission_config_id: Option<String>,
+    pub permission_modes: Vec<AcpOptionItem>,
     pub models: Vec<AcpOptionItem>,
     pub current_mode: Option<String>,
+    pub current_session_mode: Option<String>,
+    pub current_permission_mode: Option<String>,
     pub current_model: Option<String>,
 }
 

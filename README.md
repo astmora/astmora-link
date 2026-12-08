@@ -1,3 +1,10 @@
+---
+title: README
+collection: "project:astmora-link"
+authority: imported
+updated_at: 2026-12-07T10:21:30.561401602+00:00
+---
+
 # Astmora Link (MoraLink)
 
 Self-hosted, zero-trust P2P device mesh, low-latency remote desktop/mobile streaming, and unified infrastructure operations platform written in Rust.
