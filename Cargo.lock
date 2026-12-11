@@ -3050,6 +3050,7 @@ dependencies = [
  "astmora-identity",
  "astmora-node-core",
  "clap",
+ "libc",
  "reqwest",
  "rusqlite",
  "serde",

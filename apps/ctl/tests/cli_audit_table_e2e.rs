@@ -20,6 +20,37 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
+/// Renders the local calendar date (YYYY-MM-DD) for a unix-seconds timestamp
+/// using the same civil-days algorithm the CLI's table renderer relies on,
+/// with the local offset obtained from `libc::localtime_r` (0 fallback for
+/// UTC when the offset is unavailable). Mirrors the seed's `now_secs()`
+/// semantics so date assertions never rot with wall-clock time.
+fn local_date_string(unix_secs: i64) -> String {
+    let offset_secs: i64 = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        let t: libc::time_t = unix_secs as libc::time_t;
+        if libc::localtime_r(&t, &mut tm).is_null() {
+            0
+        } else {
+            tm.tm_gmtoff as i64
+        }
+    };
+    let local = unix_secs + offset_secs;
+    let days = local.div_euclid(86_400);
+    // Howard Hinnant's civil_from_days algorithm (same base the CLI uses).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{:04}-{:02}-{:02}", y, m, d)
+}
+
 /// Boots an in-memory control server and seeds audit rows directly through the
 /// store (exactly what `record_ops_audit` writes in production). Uses a raw
 /// login-kind key minted server-side (no HTTP login, which would add its own
@@ -155,13 +186,16 @@ async fn tty_mode_renders_human_table_with_iso_local_time_and_digest() {
         "tty table must not expose raw JSON field names: {stdout}"
     );
     // Every table row must carry a calendar timestamp (not unix seconds).
+    let today = local_date_string(now_secs());
+    let yesterday = local_date_string(now_secs() - 86_400);
     for line in stdout.lines().skip(2) {
         if line.starts_with("──") {
             break;
         }
         assert!(
-            line.contains("-12-07"),
-            "table rows must carry local calendar dates: {line}"
+            line.contains(&today) || line.contains(&yesterday),
+            "table rows must carry the current local calendar date ({today} or \
+             {yesterday} for boundary rows seeded at now-3600): {line}"
         );
     }
     assert!(

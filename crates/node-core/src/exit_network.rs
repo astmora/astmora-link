@@ -660,6 +660,17 @@ impl ExitNetworkManager {
             .any(|cidr| cidr.contains(ip))
     }
 
+    /// Returns a snapshot of currently accepted remote SD-WAN subnets as `(network, prefix_len)`
+    /// pairs so `PeerLinkEndpoint` can exclude them from in-band candidate refreshes too.
+    pub fn accepted_subnet_cidrs(&self) -> Vec<(Ipv4Addr, u8)> {
+        self.accepted_subnet_cidrs
+            .read()
+            .unwrap()
+            .iter()
+            .map(|c| (c.network, c.prefix_len))
+            .collect()
+    }
+
     /// Filters P2P direct candidates so we NEVER send underlay UDP hole-punch/data packets into:
     /// 1. MoraLink's own overlay virtual IP range (`100.64.0.0/10`) or APIPA (`169.254.0.0/16`), OR
     /// 2. Any remote SD-WAN subnet currently accepted by THIS node (e.g. `192.168.31.0/24 dev moralink0`),

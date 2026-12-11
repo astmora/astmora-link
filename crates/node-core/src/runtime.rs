@@ -614,6 +614,7 @@ impl NodeRuntime {
                             }
                         }
                         push_exit_mgr.on_catalog_updated();
+                        push_ep.set_excluded_direct_cidrs(push_exit_mgr.accepted_subnet_cidrs());
                     }
                     crate::client::ControlPushEvent::Reconnected {
                         server_url,
@@ -634,8 +635,10 @@ impl NodeRuntime {
                             ep_clone.notify_network_changed().await;
                         });
                         let exit_clone = push_exit_mgr.clone();
+                        let ep_reconcile = push_ep.clone();
                         tokio::task::spawn_blocking(move || {
                             exit_clone.reconcile();
+                            ep_reconcile.set_excluded_direct_cidrs(exit_clone.accepted_subnet_cidrs());
                         });
                         push_exit_mgr.heartbeat_notify().notify_one();
                     }
@@ -1734,13 +1737,14 @@ fn is_loopback_server_url(server_url: &str) -> bool {
 }
 
 const DEFAULT_PUBLIC_STUN_HOSTS: &[&str] = &[
-    "stun.chat.bilibili.com:3478",
-    // Distinct domestic /16 anchors so dual-WAN / multi-WAN load-balancing routers
-    // deterministically discover EVERY active WAN egress IP on the same UDP socket.
+    // Distinct domestic numeric IPv4 anchors first (zero DNS overhead, bypass-CN friendly)
+    // so dual-WAN / multi-WAN CGNAT routers deterministically discover EVERY active WAN egress IP.
+    "106.12.251.52:3478",
     "106.12.71.140:3478",
     "106.13.248.6:3478",
     "106.13.249.54:3478",
     "180.76.162.88:3478",
+    "stun.chat.bilibili.com:3478",
 ];
 
 async fn resolve_public_stun_addrs() -> Vec<SocketAddr> {
@@ -1861,6 +1865,74 @@ async fn probe_stun_targets(
         .collect()
 }
 
+/// Returns `true` when `addr` is a routable public IPv4 STUN reflection suitable for WAN P2P
+/// (rejecting private LAN, loopback, link-local, CGNAT, Clash `198.18.0.0/15`, and overlay CIDRs).
+fn is_usable_public_stun_addr(addr: SocketAddr) -> bool {
+    if addr.port() == 0 || astmora_p2p::link::is_overlay_virtual_addr(addr) {
+        return false;
+    }
+    match addr.ip() {
+        std::net::IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || (a == 100 && (64..=127).contains(&b))
+                || (a == 198 && (b == 18 || b == 19))
+                || a >= 240)
+        }
+        std::net::IpAddr::V6(v6) => !v6.is_loopback() && !v6.is_unspecified() && !v6.is_multicast(),
+    }
+}
+
+/// Filters STUN probe responses so that when domestic public STUN succeeds, overseas split-tunnel
+/// proxy reflections (from overseas Relays) and inconsistent Relay-only NAT port outliers are
+/// discarded rather than polluting advertised endpoints and `sticky_anchors`.
+/// When public STUN yields nothing (e.g. UDP 3478 blocked by corporate firewall or local mock-relay
+/// test harness), falls back cleanly to all valid Relay STUN reflections.
+fn select_clean_stun_results(
+    local_port: u16,
+    public_results: &[(SocketAddr, SocketAddr)],
+    relay_results: &[(SocketAddr, SocketAddr)],
+) -> Vec<(SocketAddr, SocketAddr)> {
+    let valid_public: Vec<(SocketAddr, SocketAddr)> = public_results
+        .iter()
+        .copied()
+        .filter(|&(_, mapped)| is_usable_public_stun_addr(mapped))
+        .collect();
+
+    if !valid_public.is_empty() {
+        // Keep EVERY distinct domestic public WAN IP discovered (dual-WAN CGNAT routers maintain
+        // independent NAT port tables per WAN IP, so WAN #2 may translate `local_port` while WAN #1
+        // preserves it). Within the SAME public IP, prefer a port-preserving reflection.
+        let mut by_ip: Vec<(std::net::IpAddr, (SocketAddr, SocketAddr))> = Vec::new();
+        for &(srv, mapped) in &valid_public {
+            if let Some((_, best)) = by_ip.iter_mut().find(|(ip, _)| *ip == mapped.ip()) {
+                if local_port != 0 && mapped.port() == local_port && best.1.port() != local_port {
+                    *best = (srv, mapped);
+                }
+            } else {
+                by_ip.push((mapped.ip(), (srv, mapped)));
+            }
+        }
+        return by_ip.into_iter().map(|(_, pair)| pair).collect();
+    }
+
+    // Fallback: public STUN unreachable -> keep Relay STUN results (excluding unspecified/loopback/overlay).
+    relay_results
+        .iter()
+        .copied()
+        .filter(|&(_, mapped)| {
+            !mapped.ip().is_unspecified()
+                && !mapped.ip().is_loopback()
+                && !astmora_p2p::link::is_overlay_virtual_addr(mapped)
+        })
+        .collect()
+}
+
 async fn collect_advertised_endpoints(
     endpoint: &Arc<PeerLinkEndpoint>,
     bound: SocketAddr,
@@ -1868,6 +1940,7 @@ async fn collect_advertised_endpoints(
     relay_addrs: &[SocketAddr],
     cache: &mut StunDiscoveryCache,
 ) -> Vec<EndpointCandidate> {
+    refresh_local_overlay_exclusions();
     let mut endpoints = advertise_endpoints(bound, server_url);
     let now = Instant::now();
 
@@ -1882,33 +1955,48 @@ async fn collect_advertised_endpoints(
             sticky_res
         } else {
             debug!("STUN sticky anchor changed or timed out; triggering full multi-WAN rescan");
-            let mut full_targets = resolve_public_stun_addrs().await;
+            let public_targets = resolve_public_stun_addrs().await;
+            let mut full_targets = public_targets.clone();
+            let mut relay_only_targets = Vec::new();
             for &relay in relay_addrs.iter().take(2) {
                 if !full_targets.contains(&relay) {
                     full_targets.push(relay);
+                    relay_only_targets.push(relay);
                 }
             }
-            let full_res = probe_stun_targets(endpoint, full_targets).await;
-            cache.update_from_full_scan(&full_res, Instant::now());
-            full_res
+            let raw_res = probe_stun_targets(endpoint, full_targets).await;
+            let (pub_res, rel_res): (Vec<_>, Vec<_>) = raw_res
+                .into_iter()
+                .partition(|(srv, _)| !relay_only_targets.contains(srv));
+            let cleaned = select_clean_stun_results(bound.port(), &pub_res, &rel_res);
+            cache.update_from_full_scan(&cleaned, Instant::now());
+            cleaned
         }
     } else {
         // Probe domestic public STUN (first, avoiding split-proxy distortion) AND relay STUN concurrently.
-        let mut full_targets = resolve_public_stun_addrs().await;
+        let public_targets = resolve_public_stun_addrs().await;
+        let mut full_targets = public_targets.clone();
+        let mut relay_only_targets = Vec::new();
         for &relay in relay_addrs.iter().take(2) {
             if !full_targets.contains(&relay) {
                 full_targets.push(relay);
+                relay_only_targets.push(relay);
             }
         }
-        let full_res = probe_stun_targets(endpoint, full_targets).await;
-        cache.update_from_full_scan(&full_res, Instant::now());
-        full_res
+        let raw_res = probe_stun_targets(endpoint, full_targets).await;
+        let (pub_res, rel_res): (Vec<_>, Vec<_>) = raw_res
+            .into_iter()
+            .partition(|(srv, _)| !relay_only_targets.contains(srv));
+        let cleaned = select_clean_stun_results(bound.port(), &pub_res, &rel_res);
+        cache.update_from_full_scan(&cleaned, Instant::now());
+        cleaned
     };
 
     let mut discovered_mapped: Vec<(SocketAddr, SocketAddr)> = Vec::new();
     for (stun_srv, mapped) in results {
         if !mapped.ip().is_unspecified()
             && !mapped.ip().is_loopback()
+            && !astmora_p2p::link::is_overlay_virtual_addr(mapped)
             && !endpoints.iter().any(|e| e.addr == mapped)
         {
             discovered_mapped.push((stun_srv, mapped));
@@ -1918,6 +2006,10 @@ async fn collect_advertised_endpoints(
             });
         }
     }
+
+    // Feed freshly discovered LAN + WAN STUN endpoints straight into `PeerLinkEndpoint` so every
+    // active Relay session syncs them in-band over `Channel::Control` and punches simultaneously.
+    endpoint.set_local_candidates(endpoints.iter().map(|e| e.addr).collect());
 
     let mapped_addrs: Vec<SocketAddr> = discovered_mapped.iter().map(|(_, m)| *m).collect();
     if mapped_addrs != cache.last_logged_mapped {
@@ -1956,8 +2048,8 @@ fn advertise_endpoints(bound: SocketAddr, server_url: &str) -> Vec<EndpointCandi
         }
     };
 
-    // 1. Prioritize real physical LAN / default-route NICs (never double-encapsulate over old VPN TUNs!).
-    for probe in ["223.5.5.5:80", "1.1.1.1:80", "192.168.1.1:80"] {
+    // 1. Prioritize real physical LAN / default-route NICs (domestic probe first to bypass overseas VPN TUNs!).
+    for probe in ["106.12.251.52:3478", "223.5.5.5:80", "1.1.1.1:80", "192.168.1.1:80"] {
         if let Some(ip) = detect_outbound_ip(probe)
             && !is_virtual_overlay_ip(ip)
         {
@@ -1988,7 +2080,7 @@ fn advertise_endpoints(bound: SocketAddr, server_url: &str) -> Vec<EndpointCandi
 
 fn is_excluded_mesh_ip(ip: std::net::IpAddr) -> bool {
     // Never advertise our own active overlay TUN VIP (e.g. 10.123.45.0/24), legacy CGNAT 100.64.0.0/10,
-    // or APIPA 169.254.0.0/16 as direct P2P underlay candidates!
+    // APIPA 169.254.0.0/16, Clash 198.18.0.0/15, or co-resident VPN/TUN/container subnets.
     astmora_p2p::link::is_overlay_virtual_ip(ip)
 }
 
@@ -2000,9 +2092,123 @@ fn is_virtual_overlay_ip(ip: std::net::IpAddr) -> bool {
         return false;
     };
     let [a, b, _, _] = v4.octets();
-    // Common Docker/bridge ranges — keep as secondary fallback, not preferred over 192.168.x.x physical LAN.
-    a == 172 && (17..=31).contains(&b)
+    // Common Docker/Hyper-V/bridge ranges — keep as secondary fallback, not preferred over physical LAN.
+    (a == 172 && (17..=31).contains(&b)) || (a == 198 && (b == 18 || b == 19))
 }
+
+#[cfg(unix)]
+fn is_virtual_iface_name(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    const PREFIXES: &[&str] = &[
+        "moralink",
+        "tun",
+        "tap",
+        "utun",
+        "wg",
+        "wireguard",
+        "tailscale",
+        "easytier",
+        "zerotier",
+        "zt",
+        "docker",
+        "br-",
+        "veth",
+        "virbr",
+        "podman",
+        "cni",
+        "flannel",
+        "calico",
+        "kube",
+        "vboxnet",
+        "vmnet",
+        "vethernet",
+        "clash",
+        "mihomo",
+        "singbox",
+        "sing-box",
+        "flclash",
+        "wintun",
+        "ppp",
+    ];
+    PREFIXES.iter().any(|p| lower.starts_with(p))
+}
+
+#[cfg(target_os = "linux")]
+fn is_linux_tun_device(name: &str) -> bool {
+    if name.is_empty() || name.contains('/') || name.contains('\0') {
+        return false;
+    }
+    std::path::Path::new("/sys/class/net")
+        .join(name)
+        .join("tun_flags")
+        .exists()
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn is_linux_tun_device(_name: &str) -> bool {
+    false
+}
+
+/// Scans local host interfaces and registers all co-resident VPN / TUN / container subnets
+/// (such as EasyTier `tun*`, WireGuard, Tailscale, Docker bridges) in `astmora-p2p` so MoraLink
+/// stays strictly isolated from third-party overlays while coexisting cleanly with them.
+#[cfg(unix)]
+fn refresh_local_overlay_exclusions() {
+    let mut cidrs: Vec<(std::net::Ipv4Addr, u8)> = Vec::new();
+    unsafe {
+        let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut ifap) != 0 || ifap.is_null() {
+            return;
+        }
+        let mut cur = ifap;
+        while !cur.is_null() {
+            let ifa = &*cur;
+            cur = ifa.ifa_next;
+            if ifa.ifa_addr.is_null() || ifa.ifa_name.is_null() {
+                continue;
+            }
+            let flags = ifa.ifa_flags as i32;
+            if (flags & libc::IFF_UP) == 0 || (flags & libc::IFF_LOOPBACK) != 0 {
+                continue;
+            }
+            if (*ifa.ifa_addr).sa_family as i32 != libc::AF_INET {
+                continue;
+            }
+            let name = std::ffi::CStr::from_ptr(ifa.ifa_name).to_string_lossy();
+            let is_overlay_iface = (flags & libc::IFF_POINTOPOINT) != 0
+                || is_virtual_iface_name(&name)
+                || is_linux_tun_device(&name);
+            if !is_overlay_iface {
+                continue;
+            }
+            // Skip MoraLink's own TUN (already guarded by ACTIVE_OVERLAY_CIDR).
+            if name.to_ascii_lowercase().starts_with("moralink") {
+                continue;
+            }
+            let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
+            let ip = std::net::Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
+            if ip.is_loopback() || ip.is_unspecified() || ip.is_link_local() {
+                continue;
+            }
+            let prefix_len = if !ifa.ifa_netmask.is_null()
+                && (*ifa.ifa_netmask).sa_family as i32 == libc::AF_INET
+            {
+                let mask_sin = &*(ifa.ifa_netmask as *const libc::sockaddr_in);
+                let mask = u32::from_be(mask_sin.sin_addr.s_addr);
+                let ones = mask.leading_ones() as u8;
+                if (8..=32).contains(&ones) { ones } else { 24 }
+            } else {
+                24
+            };
+            cidrs.push((ip, prefix_len));
+        }
+        libc::freeifaddrs(ifap);
+    }
+    astmora_p2p::link::set_extra_overlay_cidrs(cidrs);
+}
+
+#[cfg(not(unix))]
+fn refresh_local_overlay_exclusions() {}
 
 #[cfg(unix)]
 fn list_physical_unix_ipv4s() -> Vec<std::net::Ipv4Addr> {
@@ -2032,14 +2238,7 @@ fn list_physical_unix_ipv4s() -> Vec<std::net::Ipv4Addr> {
                 continue;
             }
             let name = std::ffi::CStr::from_ptr(ifa.ifa_name).to_string_lossy();
-            if name.starts_with("docker")
-                || name.starts_with("br-")
-                || name.starts_with("veth")
-                || name.starts_with("virbr")
-                || name.starts_with("podman")
-                || name.starts_with("cni")
-                || name.starts_with("flannel")
-            {
+            if is_virtual_iface_name(&name) || is_linux_tun_device(&name) {
                 continue;
             }
             let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
@@ -2115,5 +2314,61 @@ mod tests {
         assert!(!cache.sticky_results_unchanged(&[(srv1, wan1)]));
         let wan2_new: SocketAddr = "203.0.113.12:16882".parse().unwrap();
         assert!(!cache.sticky_results_unchanged(&[(srv1, wan1), (srv2, wan2_new)]));
+    }
+
+    #[test]
+    fn clean_stun_selection_drops_proxy_and_relay_outliers_when_domestic_stun_succeeds() {
+        let stun_a: SocketAddr = "106.12.251.52:3478".parse().unwrap();
+        let stun_b: SocketAddr = "106.12.71.140:3478".parse().unwrap();
+        let relay_cn: SocketAddr = "47.106.71.234:26880".parse().unwrap();
+        let relay_overseas: SocketAddr = "144.225.124.184:16880".parse().unwrap();
+
+        let wan_a: SocketAddr = "116.30.193.49:45494".parse().unwrap();
+        let wan_b: SocketAddr = "116.30.193.50:45494".parse().unwrap();
+        let relay_inconsistent_port: SocketAddr = "116.30.193.50:2369".parse().unwrap();
+        let overseas_proxy_ip: SocketAddr = "157.20.199.4:45494".parse().unwrap();
+
+        // Domestic public STUN succeeded -> drop overseas proxy IP and inconsistent Relay port!
+        let picked = select_clean_stun_results(
+            45494,
+            &[(stun_a, wan_a), (stun_b, wan_b)],
+            &[
+                (relay_cn, relay_inconsistent_port),
+                (relay_overseas, overseas_proxy_ip),
+            ],
+        );
+        assert_eq!(picked, vec![(stun_a, wan_a), (stun_b, wan_b)]);
+
+        // Consistent Cone-NAT translation (local port 64954 -> external port 5654 on dual WAN) is preserved.
+        let desk_a: SocketAddr = "183.23.180.133:5654".parse().unwrap();
+        let desk_b: SocketAddr = "183.23.228.107:5654".parse().unwrap();
+        let picked_desk = select_clean_stun_results(
+            64954,
+            &[(stun_a, desk_a), (stun_b, desk_b)],
+            &[(relay_overseas, "157.20.199.4:5654".parse().unwrap())],
+        );
+        assert_eq!(picked_desk, vec![(stun_a, desk_a), (stun_b, desk_b)]);
+
+        // Dual-WAN mixed NAT: WAN #1 preserves local_port while WAN #2 translates to another port -> BOTH kept!
+        let desk_wan1: SocketAddr = "183.23.180.133:56865".parse().unwrap();
+        let desk_wan2_translated: SocketAddr = "183.23.228.107:12345".parse().unwrap();
+        let picked_mixed = select_clean_stun_results(
+            56865,
+            &[(stun_a, desk_wan1), (stun_b, desk_wan2_translated)],
+            &[(relay_overseas, "157.20.199.4:56865".parse().unwrap())],
+        );
+        assert_eq!(
+            picked_mixed,
+            vec![(stun_a, desk_wan1), (stun_b, desk_wan2_translated)]
+        );
+
+        // When public STUN is blocked/empty (e.g. corporate UDP 3478 block or local test relay),
+        // fall back cleanly to valid Relay STUN reflections.
+        let fallback = select_clean_stun_results(
+            45494,
+            &[],
+            &[(relay_cn, relay_inconsistent_port)],
+        );
+        assert_eq!(fallback, vec![(relay_cn, relay_inconsistent_port)]);
     }
 }

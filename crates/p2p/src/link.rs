@@ -1,6 +1,12 @@
 //! On-demand `PeerLink` session engine with Relay Head-Start + Concurrent Direct Probing
 //! and atomic Path Migration (`Relay -> Direct` without disconnecting active `Ch2` streams).
 
+use crate::birthday_punch::{
+    BIRTHDAY_COOLDOWN_INITIAL, BIRTHDAY_COOLDOWN_MAX, BIRTHDAY_ESCALATION_DELAY,
+    BIRTHDAY_MAX_ROUNDS, BIRTHDAY_ROUND_GAP, BIRTHDAY_SOCKET_COUNT, BIRTHDAY_SPRAY_PACE_BATCH,
+    BIRTHDAY_SPRAY_PACE_INTERVAL, BIRTHDAY_SPRAY_PORTS, BIRTHDAY_WINDOW, BirthdayRole,
+    generate_birthday_ports, is_public_ipv4_endpoint,
+};
 use crate::mux::{PeerStream, StreamHeader, StreamMux};
 use crate::noise::{HandshakeInitPayload, HandshakeRespPayload, PendingResponderHandshake};
 use crate::relay::{encode_relay_bind, is_relay_bind_ack};
@@ -12,13 +18,13 @@ use astmora_identity::{
 };
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce};
-use rand::rngs::OsRng;
+use rand::{RngCore, rngs::OsRng};
 use serde::{Deserialize, Serialize};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, RwLock, Weak};
+use std::sync::{Arc, OnceLock, RwLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::net::UdpSocket;
 use tokio::sync::{Mutex, Notify, mpsc};
@@ -117,21 +123,103 @@ pub fn overlay_cidr() -> (Ipv4Addr, u8) {
     (net, pfx)
 }
 
-/// Returns `true` when `ip` lies inside MoraLink's active overlay CIDR (default `10.123.45.0/24`),
-/// legacy CGNAT overlay (`100.64.0.0/10`), or APIPA link-local (`169.254.0.0/16`).
-pub fn is_overlay_virtual_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            let [a, b, _, _] = v4.octets();
-            if (a == 100 && (64..=127).contains(&b)) || (a == 169 && b == 254) {
-                return true;
-            }
-            let (net, pfx) = overlay_cidr();
-            let mask = if pfx == 0 { 0u32 } else { !0u32 << (32 - pfx) };
-            (u32::from(v4) & mask) == u32::from(net)
+/// Additional co-resident overlay / VPN / TUN / container IPv4 CIDRs (e.g. EasyTier, WireGuard,
+/// Docker bridges, Windows Hyper-V vEthernet) registered dynamically by the host runtime so
+/// MoraLink never advertises or punches through another overlay's virtual subnet.
+static EXTRA_OVERLAY_CIDRS: OnceLock<RwLock<Vec<(Ipv4Addr, u8)>>> = OnceLock::new();
+
+fn extra_overlay_cidrs_lock() -> &'static RwLock<Vec<(Ipv4Addr, u8)>> {
+    EXTRA_OVERLAY_CIDRS.get_or_init(|| RwLock::new(Vec::new()))
+}
+
+/// Replaces the dynamically detected co-resident overlay/virtual IPv4 CIDR exclusion list.
+/// Loopback, unspecified, and `/0` prefixes are ignored for safety.
+pub fn set_extra_overlay_cidrs(cidrs: Vec<(Ipv4Addr, u8)>) {
+    let mut cleaned = Vec::new();
+    for (ip, pfx) in cidrs {
+        if !(8..=32).contains(&pfx) {
+            continue;
         }
-        IpAddr::V6(_) => false,
+        let mask = if pfx == 32 { !0u32 } else { !0u32 << (32 - pfx) };
+        let net = Ipv4Addr::from(u32::from(ip) & mask);
+        let [a, ..] = net.octets();
+        if a == 0 || a == 127 || a >= 224 {
+            continue;
+        }
+        if !cleaned.contains(&(net, pfx)) {
+            cleaned.push((net, pfx));
+        }
     }
+    *extra_overlay_cidrs_lock()
+        .write()
+        .unwrap_or_else(|e| e.into_inner()) = cleaned;
+}
+
+/// Returns a snapshot of currently registered extra co-resident overlay IPv4 CIDRs.
+pub fn extra_overlay_cidrs() -> Vec<(Ipv4Addr, u8)> {
+    extra_overlay_cidrs_lock()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// Returns `true` when `ip` lies inside MoraLink's active overlay CIDR (default `10.123.45.0/24`),
+/// legacy CGNAT overlay (`100.64.0.0/10`), APIPA link-local (`169.254.0.0/16`), RFC 2544
+/// benchmarking/proxy-TUN space (`198.18.0.0/15`, widely used by Clash/Mihomo/sing-box), or any
+/// dynamically registered co-resident VPN/TUN/container subnet.
+pub fn is_overlay_virtual_ip(ip: IpAddr) -> bool {
+    let v4 = match ip {
+        IpAddr::V4(v4) => v4,
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(mapped) => mapped,
+            None => return false,
+        },
+    };
+    if v4.is_loopback() || v4.is_unspecified() {
+        return false;
+    }
+    let [a, b, _, _] = v4.octets();
+    if (a == 100 && (64..=127).contains(&b))
+        || (a == 169 && b == 254)
+        || (a == 198 && (b == 18 || b == 19))
+    {
+        return true;
+    }
+    let (net, pfx) = overlay_cidr();
+    let mask = if pfx == 0 { 0u32 } else { !0u32 << (32 - pfx) };
+    if (u32::from(v4) & mask) == u32::from(net) {
+        return true;
+    }
+    let guard = extra_overlay_cidrs_lock()
+        .read()
+        .unwrap_or_else(|e| e.into_inner());
+    guard.iter().any(|&(enet, epfx)| {
+        let emask = if epfx == 32 { !0u32 } else { !0u32 << (32 - epfx) };
+        (u32::from(v4) & emask) == u32::from(enet)
+    })
+}
+
+fn is_in_excluded_cidrs(ip: IpAddr, cidrs: &[(Ipv4Addr, u8)]) -> bool {
+    if cidrs.is_empty() {
+        return false;
+    }
+    let v4 = match ip {
+        IpAddr::V4(v4) => v4,
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(mapped) => mapped,
+            None => return false,
+        },
+    };
+    if v4.is_loopback() || v4.is_unspecified() {
+        return false;
+    }
+    cidrs.iter().any(|&(net, pfx)| {
+        if !(8..=32).contains(&pfx) {
+            return false;
+        }
+        let mask = if pfx == 32 { !0u32 } else { !0u32 << (32 - pfx) };
+        (u32::from(v4) & mask) == (u32::from(net) & mask)
+    })
 }
 
 /// Returns `true` when `addr` lies inside MoraLink's own overlay CIDR (default `10.123.45.0/24`),
@@ -267,6 +355,35 @@ struct PathProbeMsg {
     probe_id: u64,
     sent_ms: u64,
 }
+
+/// Encrypted in-band control messages carried over `Channel::Control` (`Channel = 0`).
+/// Older MoraLink nodes silently ignore `Channel::Control`, so this protocol is 100%
+/// backward-compatible while letting upgraded nodes refresh STUN/WAN candidates live and
+/// coordinate simultaneous Cone-NAT & symmetric-NAT birthday hole-punching over Relay.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum LinkControlMsg {
+    PeerEndpoints {
+        #[serde(default)]
+        candidates: Vec<SocketAddr>,
+        #[serde(default)]
+        punch_now: bool,
+        #[serde(default)]
+        is_reply: bool,
+    },
+    BirthdayPunch {
+        round: usize,
+        seed: u64,
+        recipient_role: String,
+    },
+}
+
+/// Minimum gap between outbound `PeerEndpoints` sync control frames over Relay.
+const CONTROL_SYNC_MIN_INTERVAL: Duration = Duration::from_secs(3);
+/// Minimum gap between synchronized punch replies on `Channel::Control` to prevent ping-pong.
+const CONTROL_PUNCH_REPLY_MIN_INTERVAL: Duration = Duration::from_millis(1500);
+/// Minimum gap between inbound `BirthdayPunch` rounds accepted from a remote peer.
+const BIRTHDAY_INBOUND_MIN_INTERVAL: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Clone, Copy)]
 struct CandidateFailoverBackoff {
@@ -537,9 +654,91 @@ struct ActivePathState {
     missed_direct_probes: u32,
     last_relay_rebind: Option<Instant>,
     force_rebind_and_probe: bool,
+    sync_candidates_pending: bool,
+    direct_socket: Option<Arc<UdpSocket>>,
 }
 
 impl ActivePathState {
+    fn resolve_send_target(&self, main_sock: &Arc<UdpSocket>) -> (Arc<UdpSocket>, SocketAddr) {
+        let dst = self.active_addr;
+        let sock = if self.kind == PeerPathKind::Direct && Some(dst) != self.relay_addr {
+            self.direct_socket
+                .as_ref()
+                .cloned()
+                .unwrap_or_else(|| main_sock.clone())
+        } else {
+            main_sock.clone()
+        };
+        (sock, dst)
+    }
+
+    /// Merges freshly advertised peer direct candidates (from in-band `Channel::Control` sync)
+    /// into `direct_candidates`, prioritizing fresh candidates at the front so stale NAT ports
+    /// from earlier hours never crowd out new STUN endpoints.
+    ///
+    /// Returns `(had_brand_new_candidate, ready_probe_targets)`.
+    fn merge_synced_candidates(
+        &mut self,
+        incoming: &[SocketAddr],
+        excluded_cidrs: &[(Ipv4Addr, u8)],
+        now: Instant,
+    ) -> (bool, Vec<SocketAddr>) {
+        let mut fresh_clean: Vec<SocketAddr> = Vec::new();
+        for &cand in incoming {
+            if !cand.ip().is_unspecified()
+                && !cand.ip().is_loopback()
+                && !is_overlay_virtual_addr(cand)
+                && !is_in_excluded_cidrs(cand.ip(), excluded_cidrs)
+                && Some(cand) != self.relay_addr
+                && !fresh_clean.contains(&cand)
+            {
+                fresh_clean.push(cand);
+            }
+        }
+        let mut had_brand_new = false;
+        if !fresh_clean.is_empty() {
+            for &cand in &fresh_clean {
+                if !self.direct_candidates.contains(&cand) {
+                    had_brand_new = true;
+                    self.reset_direct_failure(cand);
+                } else if !self.recently_failed_within(cand, now, Duration::from_secs(5)) {
+                    // Freshly confirmed live by peer: clear old long-term cooldown so we retry promptly.
+                    self.reset_direct_failure(cand);
+                }
+            }
+            let mut merged = Vec::with_capacity(16);
+            if self.kind == PeerPathKind::Direct && !is_overlay_virtual_addr(self.active_addr) {
+                merged.push(self.active_addr);
+            }
+            for cand in fresh_clean {
+                if !merged.contains(&cand) && merged.len() < 16 {
+                    merged.push(cand);
+                }
+            }
+            for &existing in &self.direct_candidates {
+                if !is_in_excluded_cidrs(existing.ip(), excluded_cidrs)
+                    && !merged.contains(&existing)
+                    && merged.len() < 16
+                {
+                    merged.push(existing);
+                }
+            }
+            self.direct_candidates = merged;
+        }
+        let ready: Vec<SocketAddr> = self
+            .direct_candidates
+            .iter()
+            .copied()
+            .filter(|&cand| {
+                cand != self.active_addr
+                    && Some(cand) != self.relay_addr
+                    && !is_overlay_virtual_addr(cand)
+                    && !is_in_excluded_cidrs(cand.ip(), excluded_cidrs)
+                    && !self.is_direct_in_cooldown(cand, now)
+            })
+            .collect();
+        (had_brand_new, ready)
+    }
     /// Records a Direct failover for `addr`, incrementing its failure streak (saturating),
     /// computing and storing its exponential cooldown expiry, and returning the cooldown duration.
     fn record_direct_failure(&mut self, addr: SocketAddr, now: Instant) -> Duration {
@@ -677,6 +876,7 @@ pub struct PeerLink {
     close_tx: mpsc::Sender<()>,
     shared_senders: Option<SessionSendersMap>,
     shared_active_links: Option<WeakActiveLinksMap>,
+    shared_live_links: Option<WeakLiveLinksMap>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -730,15 +930,29 @@ impl PeerLink {
                 }
             }
         });
-        Self::connect_over_channel(cfg, socket, udp_in_rx, Some(reader_task), None).await
+        Self::connect_over_channel(
+            cfg,
+            socket,
+            udp_in_rx,
+            Some(reader_task),
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn connect_over_channel(
         cfg: ConnectConfig,
         socket: Arc<UdpSocket>,
         mut udp_in_rx: mpsc::Receiver<(Vec<u8>, SocketAddr)>,
         reader_task: Option<JoinHandle<()>>,
         shared_senders: Option<SessionSendersMap>,
+        shared_live_links: Option<WeakLiveLinksMap>,
+        local_candidates: Option<Arc<RwLock<Vec<SocketAddr>>>>,
+        excluded_direct_cidrs: Option<Arc<RwLock<Vec<(Ipv4Addr, u8)>>>>,
     ) -> Result<Self, P2pError> {
         // 1. Bind relay first if configured so relay head-start is immediately ready.
         //    Keep the encoded `RelayBind` packet so we resend it alongside `HandshakeInit` retries
@@ -881,14 +1095,26 @@ impl PeerLink {
             }
         };
 
-        info!(
-            session_id = cfg.session_id,
-            local_port = socket.local_addr().map(|a| a.port()).unwrap_or(0),
-            %initial_addr,
-            ?initial_kind,
-            rtt_ms = initial_rtt_ms,
-            "PeerLink initiator handshake completed"
-        );
+        if initial_kind == PeerPathKind::Relay {
+            info!(
+                session_id = cfg.session_id,
+                local_port = socket.local_addr().map(|a| a.port()).unwrap_or(0),
+                %initial_addr,
+                ?initial_kind,
+                rtt_ms = initial_rtt_ms,
+                direct_candidates = ?cfg.direct_candidates,
+                "PeerLink initiator handshake completed"
+            );
+        } else {
+            info!(
+                session_id = cfg.session_id,
+                local_port = socket.local_addr().map(|a| a.port()).unwrap_or(0),
+                %initial_addr,
+                ?initial_kind,
+                rtt_ms = initial_rtt_ms,
+                "PeerLink initiator handshake completed"
+            );
+        }
 
         let mut link = Self::spawn_established(
             true,
@@ -906,6 +1132,9 @@ impl PeerLink {
             cfg.idle_timeout.unwrap_or(DEFAULT_IDLE_TIMEOUT),
             shared_senders,
             None,
+            shared_live_links,
+            local_candidates,
+            excluded_direct_cidrs,
         );
         if let Some(t) = reader_task {
             link.tasks.push(t);
@@ -930,6 +1159,9 @@ impl PeerLink {
         idle_timeout: Duration,
         shared_senders: Option<SessionSendersMap>,
         shared_active_links: Option<WeakActiveLinksMap>,
+        shared_live_links: Option<WeakLiveLinksMap>,
+        local_candidates: Option<Arc<RwLock<Vec<SocketAddr>>>>,
+        excluded_direct_cidrs: Option<Arc<RwLock<Vec<(Ipv4Addr, u8)>>>>,
     ) -> Self {
         let direct_candidates: Vec<SocketAddr> = direct_candidates
             .into_iter()
@@ -957,32 +1189,36 @@ impl PeerLink {
             missed_direct_probes: 0,
             last_relay_rebind: None,
             force_rebind_and_probe: false,
+            sync_candidates_pending: false,
+            direct_socket: None,
         }));
 
         let (ch2_in_tx, ch2_in_rx) = mpsc::channel(PACKET_CHANNEL_CAP);
         let (ch2_out_tx, mut ch2_out_rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let (ext_tx, ext_rx) = mpsc::channel(PACKET_CHANNEL_CAP);
         let (tun_tx, tun_rx) = mpsc::channel(PACKET_CHANNEL_CAP);
+        let (birthday_in_tx, mut birthday_in_rx) =
+            mpsc::channel::<(Vec<u8>, SocketAddr, Option<Arc<UdpSocket>>)>(256);
         let closed = Arc::new(AtomicBool::new(false));
         let (close_tx, mut close_rx) = mpsc::channel::<()>(1);
         let hint_notify = Arc::new(Notify::new());
 
         let mux = Arc::new(StreamMux::spawn(is_initiator, ch2_in_rx, ch2_out_tx));
 
-        // Outbound Ch2 sender task (always reads current active_addr -> automatic Path Migration!).
+        // Outbound Ch2 sender task (always reads current active_addr + direct_socket -> automatic Path Migration!).
         let tx_sock = socket.clone();
         let tx_cipher = cipher.clone();
         let tx_path = path_state.clone();
         let tx_task = tokio::spawn(async move {
             while let Some(kcp_pkt) = ch2_out_rx.recv().await {
-                let dst = tx_path.read().unwrap().active_addr;
+                let (sock, dst) = tx_path.read().unwrap().resolve_send_target(&tx_sock);
                 if let Ok(wire_pkt) = tx_cipher.seal_data(Channel::StreamMux, &kcp_pkt) {
-                    let _ = tx_sock.send_to(&wire_pkt, dst).await;
+                    let _ = sock.send_to(&wire_pkt, dst).await;
                 }
             }
         });
 
-        // Inbound demuxer + Path Migration prober + idle teardown task.
+        // Inbound demuxer + Path Migration prober + synchronized punch + idle teardown task.
         let rx_sock = socket.clone();
         let rx_cipher = cipher.clone();
         let rx_path = path_state.clone();
@@ -991,6 +1227,9 @@ impl PeerLink {
         let rx_closed = closed.clone();
         let rx_shared_senders = shared_senders.clone();
         let rx_shared_active_links = shared_active_links.clone();
+        let rx_shared_live_links = shared_live_links.clone();
+        let rx_local_candidates = local_candidates.clone();
+        let rx_excluded_cidrs = excluded_direct_cidrs.clone();
         let rx_task = tokio::spawn(async move {
             let start = Instant::now();
             let mut probe_seq = 0u64;
@@ -998,6 +1237,34 @@ impl PeerLink {
             // Start with attempt 0 (120ms burst for 5 shots, then 500ms -> 3s -> 30s backoff)
             // during initial Relay head-start; post-failover starts at attempt 5 (500ms -> 3s -> 30s).
             let mut relay_probe_attempt: u32 = if initial_kind == PeerPathKind::Relay { 0 } else { 5 };
+            let mut last_control_sync_sent: Option<Instant> = None;
+            let mut last_punch_reply_sent: Option<Instant> = None;
+            let mut relay_since: Option<Instant> = (initial_kind == PeerPathKind::Relay).then_some(start);
+            let mut birthday_rounds: usize = 0;
+            let mut birthday_failed_campaigns: u32 = 0;
+            let mut birthday_next_allowed_at: Option<Instant> = None;
+            let mut last_inbound_birthday_at: Option<Instant> = None;
+            let birthday_in_flight = Arc::new(AtomicBool::new(false));
+            let mut active_direct_sock_reader: Option<JoinHandle<()>> = None;
+
+            let snapshot_local_candidates = |relay_opt: Option<SocketAddr>| -> Vec<SocketAddr> {
+                let Some(ref lc) = rx_local_candidates else {
+                    return Vec::new();
+                };
+                lc.read()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .iter()
+                    .copied()
+                    .filter(|&a| {
+                        !a.ip().is_unspecified()
+                            && !a.ip().is_loopback()
+                            && !is_overlay_virtual_addr(a)
+                            && Some(a) != relay_opt
+                    })
+                    .take(12)
+                    .collect()
+            };
+
             let now_tokio = tokio::time::Instant::now();
             let mut next_keepalive_at = now_tokio
                 + if initial_kind == PeerPathKind::Relay {
@@ -1015,6 +1282,8 @@ impl PeerLink {
 
             // Measure live Relay RTT immediately on Relay startup so the SNAT/loop guard in
             // `should_upgrade_relay_to_direct` obtains `relay_rtt_ms > 0` without waiting 1s.
+            // Also push our latest local STUN/LAN candidates in-band over `Channel::Control`
+            // so both peers punch simultaneously with fresh endpoints.
             if initial_kind == PeerPathKind::Relay {
                 probe_seq += 1;
                 let msg = PathProbeMsg {
@@ -1026,6 +1295,20 @@ impl PeerLink {
                 {
                     let _ = rx_sock.send_to(&pkt, initial_addr).await;
                 }
+                let our_cands = snapshot_local_candidates(Some(initial_addr));
+                if !our_cands.is_empty() {
+                    let ctrl = LinkControlMsg::PeerEndpoints {
+                        candidates: our_cands,
+                        punch_now: true,
+                        is_reply: false,
+                    };
+                    if let Ok(bytes) = serde_json::to_vec(&ctrl)
+                        && let Ok(pkt) = rx_cipher.seal_data(Channel::Control, &bytes)
+                    {
+                        let _ = rx_sock.send_to(&pkt, initial_addr).await;
+                        last_control_sync_sent = Some(Instant::now());
+                    }
+                }
             }
 
             loop {
@@ -1035,23 +1318,38 @@ impl PeerLink {
                 };
                 tokio::select! {
                     _ = close_rx.recv() => {
+                        if let Some(t) = active_direct_sock_reader.take() {
+                            t.abort();
+                        }
                         if !rx_closed.swap(true, Ordering::AcqRel)
                             && let Ok(close_pkt) = rx_cipher.seal(PktType::Close, &[])
                         {
-                            let dst = rx_path.read().unwrap().active_addr;
-                            let _ = rx_sock.send_to(&close_pkt, dst).await;
+                            let (sock, dst) = rx_path.read().unwrap().resolve_send_target(&rx_sock);
+                            let _ = sock.send_to(&close_pkt, dst).await;
                         }
                         rx_mux.abort();
                         break;
                     }
                     _ = rx_hint_notify.notified() => {
-                        let (relay_bind_opt, immediate_probes, relay_probe_addr) = {
+                        let (relay_bind_opt, immediate_probes, relay_probe_addr, sync_relay_target) = {
                             let mut st = rx_path.write().unwrap();
                             let force_rebind = std::mem::take(&mut st.force_rebind_and_probe);
+                            let sync_pending = std::mem::take(&mut st.sync_candidates_pending);
+                            if force_rebind {
+                                st.direct_socket = None;
+                                if let Some(t) = active_direct_sock_reader.take() {
+                                    t.abort();
+                                }
+                            }
                             if st.kind == PeerPathKind::Relay && !st.direct_candidates.is_empty() {
                                 relay_probe_attempt = 0;
                                 next_relay_direct_probe_at = Some(tokio::time::Instant::now());
                             }
+                            let sync_target = if (sync_pending || force_rebind) && st.kind == PeerPathKind::Relay {
+                                st.relay_addr.or(Some(st.active_addr))
+                            } else {
+                                None
+                            };
                             if force_rebind {
                                 let bind = st.relay_addr.and_then(|r_addr| {
                                     st.signed_relay_ticket.clone().map(|rt| (r_addr, rt))
@@ -1068,20 +1366,36 @@ impl PeerLink {
                                 if bind.is_some() {
                                     st.last_relay_rebind = Some(Instant::now());
                                 }
-                                (bind, probes, None)
+                                (bind, probes, None, sync_target)
                             } else {
                                 let r_addr = if st.kind == PeerPathKind::Relay && st.relay_rtt_ms == 0 {
                                     Some(st.active_addr)
                                 } else {
                                     None
                                 };
-                                (None, Vec::new(), r_addr)
+                                (None, Vec::new(), r_addr, sync_target)
                             }
                         };
                         if let Some((r_addr, rt)) = relay_bind_opt
                             && let Ok(bind_pkt) = encode_relay_bind(session_id, &rt)
                         {
                             let _ = rx_sock.send_to(&bind_pkt, r_addr).await;
+                        }
+                        if let Some(r_target) = sync_relay_target {
+                            let our_cands = snapshot_local_candidates(Some(r_target));
+                            if !our_cands.is_empty() {
+                                let ctrl = LinkControlMsg::PeerEndpoints {
+                                    candidates: our_cands,
+                                    punch_now: true,
+                                    is_reply: false,
+                                };
+                                if let Ok(bytes) = serde_json::to_vec(&ctrl)
+                                    && let Ok(pkt) = rx_cipher.seal_data(Channel::Control, &bytes)
+                                {
+                                    let _ = rx_sock.send_to(&pkt, r_target).await;
+                                    last_control_sync_sent = Some(Instant::now());
+                                }
+                            }
                         }
                         let probe_targets: Vec<SocketAddr> = if !immediate_probes.is_empty() {
                             immediate_probes
@@ -1103,15 +1417,77 @@ impl PeerLink {
                             }
                         }
                     }
-                    maybe_pkt = udp_in_rx.recv() => {
-                        let Some((mut raw, from)) = maybe_pkt else { break; };
+                    maybe_pkt = async {
+                        tokio::select! {
+                            biased;
+                            p = udp_in_rx.recv() => p.map(|(raw, from)| (raw, from, None)),
+                            bp = birthday_in_rx.recv() => bp,
+                        }
+                    } => {
+                        let Some((mut raw, from, incoming_alt_sock)) = maybe_pkt else { break; };
                         let Ok((hdr, data_channel)) = rx_cipher.open_payload_in_place(&mut raw) else { continue; };
                         let now_rx = Instant::now();
+                        // If an authenticated packet arrived on a temporary birthday-punch socket,
+                        // adopt it as this link's active direct socket and attach a dedicated reader.
+                        if let Some(win_sock) = incoming_alt_sock {
+                            let should_adopt = {
+                                let mut st = rx_path.write().unwrap();
+                                if st.kind == PeerPathKind::Relay
+                                    && Some(from) != st.relay_addr
+                                    && !is_overlay_virtual_addr(from)
+                                {
+                                    st.direct_socket = Some(win_sock.clone());
+                                    if !st.direct_candidates.contains(&from)
+                                        && st.direct_candidates.len() < 16
+                                    {
+                                        st.direct_candidates.insert(0, from);
+                                    }
+                                    st.reset_direct_failure(from);
+                                    true
+                                } else {
+                                    false
+                                }
+                            };
+                            if should_adopt {
+                                if let Some(old) = active_direct_sock_reader.take() {
+                                    old.abort();
+                                }
+                                let reader_sock = win_sock.clone();
+                                let reader_tx = birthday_in_tx.clone();
+                                let reader_closed = rx_closed.clone();
+                                active_direct_sock_reader = Some(tokio::spawn(async move {
+                                    let mut rbuf = vec![0u8; 65_535];
+                                    while !reader_closed.load(Ordering::Acquire) {
+                                        match reader_sock.recv_from(&mut rbuf).await {
+                                            Ok((n, src)) => {
+                                                if let Ok(h) = OuterHeader::decode(&rbuf[..n])
+                                                    && h.session_id == session_id
+                                                    && reader_tx
+                                                        .send((rbuf[..n].to_vec(), src, None))
+                                                        .await
+                                                        .is_err()
+                                                {
+                                                    break;
+                                                }
+                                            }
+                                            Err(e) if is_transient_udp_recv_err(&e) => continue,
+                                            Err(_) => {
+                                                tokio::time::sleep(Duration::from_millis(5)).await;
+                                            }
+                                        }
+                                    }
+                                }));
+                                info!(session_id, %from, "PeerLink adopted birthday-punch direct UDP socket");
+                            }
+                        }
                         let mut transitioned_to_direct = false;
                         let mut transitioned_to_relay = false;
                         let mut has_direct_cands = false;
                         let mut wake_direct_probe = false;
                         let mut immediate_direct_probe_target: Option<SocketAddr> = None;
+                        let mut sync_punch_targets: Vec<SocketAddr> = Vec::new();
+                        let mut sync_control_reply: Option<(SocketAddr, LinkControlMsg)> = None;
+                        let mut inbound_birthday_plan: Option<(usize, u64, BirthdayRole, Vec<SocketAddr>)> = None;
                         {
                             let mut st = rx_path.write().unwrap();
                             st.last_rx = now_rx;
@@ -1168,6 +1544,10 @@ impl PeerLink {
                                     st.active_addr = from;
                                     st.kind = PeerPathKind::Relay;
                                     st.direct_since = None;
+                                    st.direct_socket = None;
+                                    if let Some(t) = active_direct_sock_reader.take() {
+                                        t.abort();
+                                    }
                                     st.direct_consecutive_acks.clear();
                                     st.better_direct_acks.clear();
                                     st.missed_direct_probes = 0;
@@ -1200,7 +1580,104 @@ impl PeerLink {
                                     Some(Channel::TunIp) => {
                                         let _ = tun_tx.try_send(raw);
                                     }
-                                    Some(Channel::Control) | None => {}
+                                    Some(Channel::Control) => {
+                                        if let Ok(ctrl) = serde_json::from_slice::<LinkControlMsg>(&raw) {
+                                            match ctrl {
+                                                LinkControlMsg::PeerEndpoints {
+                                                    candidates,
+                                                    punch_now,
+                                                    is_reply,
+                                                } => {
+                                                    let (is_relay, had_new, ready, relay_target) = {
+                                                        let excl = rx_excluded_cidrs
+                                                            .as_ref()
+                                                            .map(|c| c.read().unwrap_or_else(|e| e.into_inner()).clone())
+                                                            .unwrap_or_default();
+                                                        let mut st = rx_path.write().unwrap();
+                                                        let (had_new, ready) =
+                                                            st.merge_synced_candidates(&candidates, &excl, now_rx);
+                                                        (
+                                                            st.kind == PeerPathKind::Relay,
+                                                            had_new,
+                                                            ready,
+                                                            st.relay_addr.or(Some(from)),
+                                                        )
+                                                    };
+                                                    if is_relay && (punch_now || had_new) {
+                                                        let reply_allowed = last_punch_reply_sent
+                                                            .is_none_or(|t| {
+                                                                now_rx.saturating_duration_since(t)
+                                                                    >= CONTROL_PUNCH_REPLY_MIN_INTERVAL
+                                                            });
+                                                        if reply_allowed || had_new {
+                                                            if !is_reply
+                                                                && let Some(r_target) = relay_target
+                                                            {
+                                                                let our_cands = snapshot_local_candidates(Some(r_target));
+                                                                if !our_cands.is_empty() || !ready.is_empty() {
+                                                                    sync_control_reply = Some((
+                                                                        r_target,
+                                                                        LinkControlMsg::PeerEndpoints {
+                                                                            candidates: our_cands,
+                                                                            punch_now: true,
+                                                                            is_reply: true,
+                                                                        },
+                                                                    ));
+                                                                    last_punch_reply_sent = Some(now_rx);
+                                                                }
+                                                            }
+                                                            if !ready.is_empty() {
+                                                                sync_punch_targets = ready;
+                                                                if had_new || relay_probe_attempt >= 5 {
+                                                                    relay_probe_attempt = 1;
+                                                                    next_relay_direct_probe_at = Some(
+                                                                        tokio::time::Instant::now()
+                                                                            + Duration::from_millis(120),
+                                                                    );
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                LinkControlMsg::BirthdayPunch {
+                                                    round,
+                                                    seed,
+                                                    recipient_role,
+                                                } => {
+                                                    let allowed = last_inbound_birthday_at
+                                                        .is_none_or(|t| {
+                                                            now_rx.saturating_duration_since(t)
+                                                                >= BIRTHDAY_INBOUND_MIN_INTERVAL
+                                                        })
+                                                        && !birthday_in_flight.load(Ordering::Acquire);
+                                                    let role = match recipient_role.as_str() {
+                                                        "opener" => Some(BirthdayRole::Opener),
+                                                        "sprayer" => Some(BirthdayRole::Sprayer),
+                                                        "hybrid" => Some(BirthdayRole::Hybrid),
+                                                        _ => None,
+                                                    };
+                                                    if allowed && let Some(role) = role {
+                                                        let (is_relay, pub_eps) = {
+                                                            let st = rx_path.read().unwrap();
+                                                            let eps: Vec<SocketAddr> = st
+                                                                .direct_candidates
+                                                                .iter()
+                                                                .copied()
+                                                                .filter(|a| is_public_ipv4_endpoint(*a))
+                                                                .collect();
+                                                            (st.kind == PeerPathKind::Relay, eps)
+                                                        };
+                                                        if is_relay && !pub_eps.is_empty() {
+                                                            last_inbound_birthday_at = Some(now_rx);
+                                                            inbound_birthday_plan =
+                                                                Some((round, seed, role, pub_eps));
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    None => {}
                                 }
                             }
                             PktType::Probe => {
@@ -1209,9 +1686,20 @@ impl PeerLink {
                                 if is_overlay_virtual_addr(from) {
                                     continue;
                                 }
-                                // Echo Probe back on the exact source address to prove bidirectional reachability.
+                                // Echo Probe back on the exact source address (using direct_socket if adopted).
+                                let echo_sock = {
+                                    let st = rx_path.read().unwrap();
+                                    if Some(from) != st.relay_addr {
+                                        st.direct_socket
+                                            .as_ref()
+                                            .cloned()
+                                            .unwrap_or_else(|| rx_sock.clone())
+                                    } else {
+                                        rx_sock.clone()
+                                    }
+                                };
                                 if let Ok(ack) = rx_cipher.seal(PktType::ProbeAck, &raw) {
-                                    let _ = rx_sock.send_to(&ack, from).await;
+                                    let _ = echo_sock.send_to(&ack, from).await;
                                 }
                                 // Authenticated keepalive Probe arriving directly from active_addr proves live direct
                                 // traffic (fixes false `since_rx_ms=0/15ms` stalls); also learn NAT-translated candidates.
@@ -1224,7 +1712,7 @@ impl PeerLink {
                                         && !st.direct_candidates.contains(&from)
                                         && st.direct_candidates.len() < 16
                                     {
-                                        st.direct_candidates.push(from);
+                                        st.direct_candidates.insert(0, from);
                                         st.kind == PeerPathKind::Relay
                                             && !st.is_direct_in_cooldown(from, now_rx)
                                     } else {
@@ -1276,6 +1764,10 @@ impl PeerLink {
                                                     transitioned_to_direct = true;
                                                     immediate_direct_probe_target = Some(from);
                                                     info!(session_id, %from, rtt_ms, "PeerLink hot-upgraded Relay -> Direct P2P");
+                                                } else {
+                                                    // Fire confirming 2nd Probe immediately instead of waiting
+                                                    // up to 30s on Relay backoff (prevents NAT pinhole expiry!).
+                                                    immediate_direct_probe_target = Some(from);
                                                 }
                                             }
                                         } else {
@@ -1315,22 +1807,67 @@ impl PeerLink {
                             }
                             _ => {}
                         }
+                        if let Some((r_target, reply_msg)) = sync_control_reply
+                            && let Ok(bytes) = serde_json::to_vec(&reply_msg)
+                            && let Ok(pkt) = rx_cipher.seal_data(Channel::Control, &bytes)
+                        {
+                            let _ = rx_sock.send_to(&pkt, r_target).await;
+                        }
+                        if !sync_punch_targets.is_empty() {
+                            probe_seq += 1;
+                            let msg = PathProbeMsg {
+                                probe_id: probe_seq,
+                                sent_ms: start.elapsed().as_millis() as u64,
+                            };
+                            if let Ok(bytes) = serde_json::to_vec(&msg) {
+                                for target in sync_punch_targets {
+                                    if let Ok(pkt) = rx_cipher.seal(PktType::Probe, &bytes) {
+                                        let _ = rx_sock.send_to(&pkt, target).await;
+                                    }
+                                }
+                            }
+                        }
+                        if let Some((round, seed, role, pub_eps)) = inbound_birthday_plan {
+                            spawn_birthday_punch_round(
+                                session_id,
+                                round,
+                                seed,
+                                role,
+                                pub_eps,
+                                rx_sock.clone(),
+                                rx_cipher.clone(),
+                                start,
+                                birthday_in_tx.clone(),
+                                birthday_in_flight.clone(),
+                                rx_closed.clone(),
+                            );
+                        }
                         if let Some(direct_target) = immediate_direct_probe_target {
                             probe_seq += 1;
                             let msg = PathProbeMsg {
                                 probe_id: probe_seq,
                                 sent_ms: start.elapsed().as_millis() as u64,
                             };
+                            let probe_sock = rx_path
+                                .read()
+                                .unwrap()
+                                .direct_socket
+                                .as_ref()
+                                .cloned()
+                                .unwrap_or_else(|| rx_sock.clone());
                             if let Ok(bytes) = serde_json::to_vec(&msg)
                                 && let Ok(pkt) = rx_cipher.seal(PktType::Probe, &bytes)
                             {
-                                let _ = rx_sock.send_to(&pkt, direct_target).await;
+                                let _ = probe_sock.send_to(&pkt, direct_target).await;
                             }
                         }
                         if transitioned_to_direct {
+                            relay_since = None;
+                            birthday_rounds = 0;
                             next_relay_direct_probe_at = None;
                             next_keepalive_at = tokio::time::Instant::now() + PROBE_INTERVAL;
                         } else if transitioned_to_relay {
+                            relay_since = Some(now_rx);
                             // Measure live Relay RTT right away on Direct -> Relay failover.
                             let relay_target = rx_path.read().unwrap().active_addr;
                             probe_seq += 1;
@@ -1386,6 +1923,9 @@ impl PeerLink {
                             has_direct_cands,
                             sent_direct_probe,
                             earliest_cooldown_wait,
+                            relay_addr_now,
+                            direct_sock_now,
+                            public_v4_cands,
                         ) = {
                             let mut st = rx_path.write().unwrap();
                             let now_std = Instant::now();
@@ -1416,6 +1956,10 @@ impl PeerLink {
                                     st.active_addr = r_addr;
                                     st.kind = PeerPathKind::Relay;
                                     st.direct_since = None;
+                                    st.direct_socket = None;
+                                    if let Some(t) = active_direct_sock_reader.take() {
+                                        t.abort();
+                                    }
                                     st.direct_consecutive_acks.clear();
                                     st.better_direct_acks.clear();
                                     st.missed_direct_probes = 0;
@@ -1491,6 +2035,15 @@ impl PeerLink {
                                 }
                                 t.push(st.active_addr);
                             }
+                            let pub_v4s: Vec<SocketAddr> = if st.kind == PeerPathKind::Relay {
+                                st.direct_candidates
+                                    .iter()
+                                    .copied()
+                                    .filter(|a| is_public_ipv4_endpoint(*a))
+                                    .collect()
+                            } else {
+                                Vec::new()
+                            };
                             (
                                 t,
                                 idle || path_dead,
@@ -1501,9 +2054,14 @@ impl PeerLink {
                                 !st.direct_candidates.is_empty(),
                                 sent_direct,
                                 cooldown_wait,
+                                st.relay_addr.or((st.kind == PeerPathKind::Relay).then_some(st.active_addr)),
+                                st.direct_socket.clone(),
+                                pub_v4s,
                             )
                         };
+                        let attempt_before_tick = relay_probe_attempt;
                         if failed_over_to_relay {
+                            relay_since = Some(Instant::now());
                             // Wake right when cooldown expires with a 2-shot fast recovery burst
                             // (attempts 3..=4 at 120ms, then normal 500ms -> 3s -> 30s backoff)
                             // instead of burning through backoff ticks while every candidate is cooled down.
@@ -1560,6 +2118,9 @@ impl PeerLink {
                             } else {
                                 debug!(session_id, "PeerLink idle timeout reached; tearing down");
                             }
+                            if let Some(t) = active_direct_sock_reader.take() {
+                                t.abort();
+                            }
                             rx_mux.abort();
                             break;
                         }
@@ -1567,6 +2128,93 @@ impl PeerLink {
                             && let Ok(bind_pkt) = encode_relay_bind(session_id, &rt)
                         {
                             let _ = rx_sock.send_to(&bind_pkt, r_addr).await;
+                        }
+                        // During slow Relay backoff ticks (3s / 30s), coordinate simultaneous hole-punching
+                        // over `Channel::Control` right before firing our direct probes so both CGNAT peers
+                        // open pinholes within 1 Relay RTT instead of missing each other by up to 30 seconds.
+                        if is_relay_now
+                            && sent_direct_probe
+                            && attempt_before_tick >= 11
+                            && let Some(r_addr) = relay_addr_now
+                        {
+                            let now_sync = Instant::now();
+                            if last_control_sync_sent.is_none_or(|t| {
+                                now_sync.saturating_duration_since(t) >= CONTROL_SYNC_MIN_INTERVAL
+                            }) {
+                                let our_cands = snapshot_local_candidates(Some(r_addr));
+                                let ctrl = LinkControlMsg::PeerEndpoints {
+                                    candidates: our_cands,
+                                    punch_now: true,
+                                    is_reply: false,
+                                };
+                                if let Ok(bytes) = serde_json::to_vec(&ctrl)
+                                    && let Ok(pkt) = rx_cipher.seal_data(Channel::Control, &bytes)
+                                {
+                                    let _ = rx_sock.send_to(&pkt, r_addr).await;
+                                    last_control_sync_sent = Some(now_sync);
+                                }
+                            }
+                        }
+                        // Synchronized symmetric-NAT birthday-attack escalation: only fires on Initiator
+                        // after staying stuck on Relay >= 20s with public IPv4 candidates.
+                        if is_initiator
+                            && is_relay_now
+                            && !pub_v4_cands_empty(&public_v4_cands)
+                            && !birthday_in_flight.load(Ordering::Acquire)
+                            && let Some(r_addr) = relay_addr_now
+                        {
+                            let now_bp = Instant::now();
+                            let stuck_long_enough = relay_since.is_some_and(|since| {
+                                now_bp.saturating_duration_since(since) >= BIRTHDAY_ESCALATION_DELAY
+                            });
+                            let cooldown_ready =
+                                birthday_next_allowed_at.is_none_or(|next| now_bp >= next);
+                            if stuck_long_enough && cooldown_ready {
+                                let round = birthday_rounds;
+                                let (local_role, remote_role) = match round {
+                                    0 => (BirthdayRole::Opener, BirthdayRole::Sprayer),
+                                    1 => (BirthdayRole::Sprayer, BirthdayRole::Opener),
+                                    _ => (BirthdayRole::Hybrid, BirthdayRole::Hybrid),
+                                };
+                                let seed = OsRng.next_u64();
+                                birthday_rounds += 1;
+                                if birthday_rounds >= BIRTHDAY_MAX_ROUNDS {
+                                    birthday_rounds = 0;
+                                    birthday_failed_campaigns =
+                                        birthday_failed_campaigns.saturating_add(1);
+                                    let shift = (birthday_failed_campaigns - 1).min(4);
+                                    let cd = BIRTHDAY_COOLDOWN_INITIAL
+                                        .saturating_mul(1u32 << shift)
+                                        .min(BIRTHDAY_COOLDOWN_MAX);
+                                    birthday_next_allowed_at = Some(now_bp + cd);
+                                } else {
+                                    birthday_next_allowed_at =
+                                        Some(now_bp + BIRTHDAY_WINDOW + BIRTHDAY_ROUND_GAP);
+                                }
+                                let ctrl = LinkControlMsg::BirthdayPunch {
+                                    round,
+                                    seed,
+                                    recipient_role: remote_role.as_str().to_string(),
+                                };
+                                if let Ok(bytes) = serde_json::to_vec(&ctrl)
+                                    && let Ok(pkt) = rx_cipher.seal_data(Channel::Control, &bytes)
+                                {
+                                    let _ = rx_sock.send_to(&pkt, r_addr).await;
+                                }
+                                spawn_birthday_punch_round(
+                                    session_id,
+                                    round,
+                                    seed,
+                                    local_role,
+                                    public_v4_cands,
+                                    rx_sock.clone(),
+                                    rx_cipher.clone(),
+                                    start,
+                                    birthday_in_tx.clone(),
+                                    birthday_in_flight.clone(),
+                                    rx_closed.clone(),
+                                );
+                            }
                         }
                         if !targets.is_empty() {
                             probe_seq += 1;
@@ -1576,14 +2224,22 @@ impl PeerLink {
                             };
                             if let Ok(bytes) = serde_json::to_vec(&msg) {
                                 for target in targets {
+                                    let sock = if Some(target) != relay_addr_now {
+                                        direct_sock_now.as_ref().unwrap_or(&rx_sock)
+                                    } else {
+                                        &rx_sock
+                                    };
                                     if let Ok(pkt) = rx_cipher.seal(PktType::Probe, &bytes) {
-                                        let _ = rx_sock.send_to(&pkt, target).await;
+                                        let _ = sock.send_to(&pkt, target).await;
                                     }
                                 }
                             }
                         }
                     }
                 }
+            }
+            if let Some(t) = active_direct_sock_reader.take() {
+                t.abort();
             }
             rx_closed.store(true, Ordering::Release);
             if let Some(senders) = rx_shared_senders {
@@ -1592,7 +2248,24 @@ impl PeerLink {
             if let Some(active) = rx_shared_active_links.and_then(|w| w.upgrade()) {
                 active.lock().await.remove(&session_id);
             }
+            if let Some(live) = rx_shared_live_links.and_then(|w| w.upgrade()) {
+                live.lock().await.remove(&session_id);
+            }
         });
+
+        if let Some(live) = shared_live_links.as_ref().and_then(|w| w.upgrade()) {
+            let ctrl = LiveLinkControl {
+                path_state: Arc::downgrade(&path_state),
+                hint_notify: hint_notify.clone(),
+            };
+            if let Ok(mut guard) = live.try_lock() {
+                guard.insert(session_id, ctrl);
+            } else if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    live.lock().await.insert(session_id, ctrl);
+                });
+            }
+        }
 
         Self {
             session_id,
@@ -1608,6 +2281,7 @@ impl PeerLink {
             close_tx,
             shared_senders,
             shared_active_links,
+            shared_live_links,
             tasks: vec![tx_task, rx_task],
         }
     }
@@ -1726,11 +2400,11 @@ impl PeerLink {
     /// Sends a low-latency encrypted datagram on reserved `Ch1` (for external `astmora-desk` reuse).
     pub async fn send_ext_datagram(&self, payload: &[u8]) -> Result<(), P2pError> {
         let pkt = self.cipher.seal_data(Channel::RealtimeExt, payload)?;
-        let dst = self.path_state.read().unwrap().active_addr;
-        match self.socket.try_send_to(&pkt, dst) {
+        let (sock, dst) = self.path_state.read().unwrap().resolve_send_target(&self.socket);
+        match sock.try_send_to(&pkt, dst) {
             Ok(_) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                self.socket.send_to(&pkt, dst).await?;
+                sock.send_to(&pkt, dst).await?;
                 Ok(())
             }
             Err(e) => Err(e.into()),
@@ -1764,8 +2438,8 @@ impl PeerLink {
     /// Sends an L3 IP packet over encrypted `PeerLink Ch3 (TunIp)`.
     pub async fn send_tun_packet(&self, ip_packet: &[u8]) -> Result<(), P2pError> {
         let pkt = self.cipher.seal_data(Channel::TunIp, ip_packet)?;
-        let dst = self.path_state.read().unwrap().active_addr;
-        self.socket.send_to(&pkt, dst).await?;
+        let (sock, dst) = self.path_state.read().unwrap().resolve_send_target(&self.socket);
+        sock.send_to(&pkt, dst).await?;
         Ok(())
     }
 
@@ -1784,8 +2458,8 @@ impl PeerLink {
         if !was_closed
             && let Ok(close_pkt) = self.cipher.seal(PktType::Close, &[])
         {
-            let dst = self.path_state.read().unwrap().active_addr;
-            let _ = self.socket.send_to(&close_pkt, dst).await;
+            let (sock, dst) = self.path_state.read().unwrap().resolve_send_target(&self.socket);
+            let _ = sock.send_to(&close_pkt, dst).await;
         }
         let _ = self.close_tx.try_send(());
         self.mux.abort();
@@ -1798,6 +2472,9 @@ impl PeerLink {
         if let Some(active) = self.shared_active_links.as_ref().and_then(|w| w.upgrade()) {
             active.lock().await.remove(&self.session_id);
         }
+        if let Some(live) = self.shared_live_links.as_ref().and_then(|w| w.upgrade()) {
+            live.lock().await.remove(&self.session_id);
+        }
     }
 }
 
@@ -1807,8 +2484,8 @@ impl Drop for PeerLink {
         if !was_closed
             && let Ok(close_pkt) = self.cipher.seal(PktType::Close, &[])
         {
-            let dst = self.path_state.read().unwrap().active_addr;
-            let _ = self.socket.try_send_to(&close_pkt, dst);
+            let (sock, dst) = self.path_state.read().unwrap().resolve_send_target(&self.socket);
+            let _ = sock.try_send_to(&close_pkt, dst);
         }
         self.mux.abort();
         for t in &self.tasks {
@@ -1834,7 +2511,162 @@ impl Drop for PeerLink {
                 });
             }
         }
+        if let Some(live) = self.shared_live_links.take().and_then(|w| w.upgrade()) {
+            if let Ok(mut guard) = live.try_lock() {
+                guard.remove(&self.session_id);
+            } else if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                let sid = self.session_id;
+                handle.spawn(async move {
+                    live.lock().await.remove(&sid);
+                });
+            }
+        }
     }
+}
+
+fn pub_v4_cands_empty(cands: &[SocketAddr]) -> bool {
+    cands.is_empty()
+}
+
+/// Runs one bounded symmetric-NAT birthday-punch round (`Opener`, `Sprayer`, or `Hybrid`)
+/// without blocking `PeerLink`'s main packet demux loop.
+#[allow(clippy::too_many_arguments)]
+fn spawn_birthday_punch_round(
+    session_id: u64,
+    round: usize,
+    seed: u64,
+    role: BirthdayRole,
+    public_v4_endpoints: Vec<SocketAddr>,
+    main_sock: Arc<UdpSocket>,
+    cipher: Arc<SessionCipher>,
+    start: Instant,
+    birthday_in_tx: mpsc::Sender<(Vec<u8>, SocketAddr, Option<Arc<UdpSocket>>)>,
+    in_flight: Arc<AtomicBool>,
+    closed: Arc<AtomicBool>,
+) {
+    if in_flight.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    tokio::spawn(async move {
+        struct ResetGuard(Arc<AtomicBool>);
+        impl Drop for ResetGuard {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
+        let _guard = ResetGuard(in_flight);
+
+        let mut known_endpoints = public_v4_endpoints;
+        known_endpoints.sort_unstable();
+        known_endpoints.dedup();
+        let mut target_ips: Vec<IpAddr> = known_endpoints.iter().map(SocketAddr::ip).collect();
+        target_ips.sort_unstable();
+        target_ips.dedup();
+        target_ips.truncate(2);
+        known_endpoints.truncate(4);
+        if known_endpoints.is_empty() || target_ips.is_empty() {
+            return;
+        }
+
+        let (socket_count, spray_count) = match role {
+            BirthdayRole::Opener => (BIRTHDAY_SOCKET_COUNT, 0),
+            BirthdayRole::Sprayer => (0, BIRTHDAY_SPRAY_PORTS),
+            BirthdayRole::Hybrid => (BIRTHDAY_SOCKET_COUNT / 2, BIRTHDAY_SPRAY_PORTS / 2),
+        };
+        let exclude_ports: Vec<u16> = known_endpoints.iter().map(SocketAddr::port).collect();
+        let spray_ports = generate_birthday_ports(seed, spray_count, &exclude_ports);
+
+        debug!(
+            session_id,
+            round,
+            role = role.as_str(),
+            socket_count,
+            spray_count = spray_ports.len(),
+            ?known_endpoints,
+            "starting synchronized PeerLink birthday-punch round"
+        );
+
+        let mut opener_handles = Vec::new();
+        if socket_count > 0 {
+            let bind_v4: SocketAddr = "0.0.0.0:0".parse().unwrap();
+            let won = Arc::new(AtomicBool::new(false));
+            for i in 0..socket_count {
+                if closed.load(Ordering::Acquire) {
+                    break;
+                }
+                let Ok(sock) = UdpSocket::bind(bind_v4).await else {
+                    continue;
+                };
+                let sock = Arc::new(sock);
+                let msg = PathProbeMsg {
+                    probe_id: 0xB000_0000u64 | ((round as u64) << 16) | (i as u64),
+                    sent_ms: start.elapsed().as_millis() as u64,
+                };
+                if let Ok(bytes) = serde_json::to_vec(&msg) {
+                    for &ep in &known_endpoints {
+                        if let Ok(pkt) = cipher.seal(PktType::Probe, &bytes) {
+                            let _ = sock.send_to(&pkt, ep).await;
+                        }
+                    }
+                }
+                let tx = birthday_in_tx.clone();
+                let won_c = won.clone();
+                let closed_c = closed.clone();
+                opener_handles.push(tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let deadline = tokio::time::Instant::now() + BIRTHDAY_WINDOW;
+                    while !won_c.load(Ordering::Acquire) && !closed_c.load(Ordering::Acquire) {
+                        let remain = deadline.saturating_duration_since(tokio::time::Instant::now());
+                        if remain.is_zero() {
+                            break;
+                        }
+                        match tokio::time::timeout(remain, sock.recv_from(&mut buf)).await {
+                            Ok(Ok((n, from))) => {
+                                if let Ok(hdr) = OuterHeader::decode(&buf[..n])
+                                    && hdr.session_id == session_id
+                                    && matches!(hdr.pkt_type, PktType::Probe | PktType::ProbeAck)
+                                    && !is_overlay_virtual_addr(from)
+                                    && !won_c.swap(true, Ordering::AcqRel)
+                                {
+                                    let _ = tx.send((buf[..n].to_vec(), from, Some(sock.clone()))).await;
+                                    break;
+                                }
+                            }
+                            Ok(Err(e)) if is_transient_udp_recv_err(&e) => continue,
+                            _ => break,
+                        }
+                    }
+                }));
+            }
+        }
+
+        if !spray_ports.is_empty() {
+            for (batch_idx, chunk) in spray_ports.chunks(BIRTHDAY_SPRAY_PACE_BATCH).enumerate() {
+                if closed.load(Ordering::Acquire) {
+                    break;
+                }
+                for (j, &port) in chunk.iter().enumerate() {
+                    let msg = PathProbeMsg {
+                        probe_id: 0xB100_0000u64 | ((round as u64) << 16) | ((batch_idx * 16 + j) as u64),
+                        sent_ms: start.elapsed().as_millis() as u64,
+                    };
+                    if let Ok(bytes) = serde_json::to_vec(&msg) {
+                        for &ip in &target_ips {
+                            let dst = SocketAddr::new(ip, port);
+                            if let Ok(pkt) = cipher.seal(PktType::Probe, &bytes) {
+                                let _ = main_sock.send_to(&pkt, dst).await;
+                            }
+                        }
+                    }
+                }
+                tokio::time::sleep(BIRTHDAY_SPRAY_PACE_INTERVAL).await;
+            }
+        }
+
+        for h in opener_handles {
+            let _ = h.await;
+        }
+    });
 }
 
 /// Authenticated inbound `PeerLink` accepted on a target node after offline ticket + policy checks.
@@ -1853,8 +2685,16 @@ struct IncomingSessionHint {
     created_at: Instant,
 }
 
+#[derive(Clone)]
+struct LiveLinkControl {
+    path_state: Weak<RwLock<ActivePathState>>,
+    hint_notify: Arc<Notify>,
+}
+
 type ActiveLinksMap = Arc<Mutex<HashMap<u64, (Arc<PeerLink>, CapabilityTicket)>>>;
 type WeakActiveLinksMap = Weak<Mutex<HashMap<u64, (Arc<PeerLink>, CapabilityTicket)>>>;
+type LiveLinksMap = Arc<Mutex<HashMap<u64, LiveLinkControl>>>;
+type WeakLiveLinksMap = Weak<Mutex<HashMap<u64, LiveLinkControl>>>;
 type SessionSendersMap = Arc<Mutex<HashMap<u64, mpsc::Sender<(Vec<u8>, SocketAddr)>>>>;
 type StunWaitersMap =
     Arc<Mutex<HashMap<crate::stun::TransactionId, tokio::sync::oneshot::Sender<SocketAddr>>>>;
@@ -1897,6 +2737,9 @@ pub struct PeerLinkEndpoint {
     stun_waiters: StunWaitersMap,
     session_senders: SessionSendersMap,
     active_links: ActiveLinksMap,
+    live_links: LiveLinksMap,
+    local_candidates: Arc<RwLock<Vec<SocketAddr>>>,
+    excluded_direct_cidrs: Arc<RwLock<Vec<(Ipv4Addr, u8)>>>,
     accepted_rx: Mutex<mpsc::Receiver<AcceptedPeerLink>>,
     task: JoinHandle<()>,
 }
@@ -1946,6 +2789,10 @@ impl PeerLinkEndpoint {
         let stun_waiters: StunWaitersMap = Arc::new(Mutex::new(HashMap::new()));
         let session_senders: SessionSendersMap = Arc::new(Mutex::new(HashMap::new()));
         let active_links: ActiveLinksMap = Arc::new(Mutex::new(HashMap::new()));
+        let live_links: LiveLinksMap = Arc::new(Mutex::new(HashMap::new()));
+        let local_candidates: Arc<RwLock<Vec<SocketAddr>>> = Arc::new(RwLock::new(Vec::new()));
+        let excluded_direct_cidrs: Arc<RwLock<Vec<(Ipv4Addr, u8)>>> =
+            Arc::new(RwLock::new(Vec::new()));
         let (accepted_tx, accepted_rx) = mpsc::channel(64);
 
         let task = tokio::spawn(run_endpoint_demux(
@@ -1957,6 +2804,9 @@ impl PeerLinkEndpoint {
             stun_waiters.clone(),
             session_senders.clone(),
             active_links.clone(),
+            live_links.clone(),
+            local_candidates.clone(),
+            excluded_direct_cidrs.clone(),
             accepted_tx,
         ));
 
@@ -1969,6 +2819,9 @@ impl PeerLinkEndpoint {
             stun_waiters,
             session_senders,
             active_links,
+            live_links,
+            local_candidates,
+            excluded_direct_cidrs,
             accepted_rx: Mutex::new(accepted_rx),
             task,
         })
@@ -1993,12 +2846,78 @@ impl PeerLinkEndpoint {
             udp_in_rx,
             None,
             Some(self.session_senders.clone()),
+            Some(Arc::downgrade(&self.live_links)),
+            Some(self.local_candidates.clone()),
+            Some(self.excluded_direct_cidrs.clone()),
         )
         .await;
         if res.is_ok() {
             guard.disarm();
         }
         res
+    }
+
+    /// Registers remote SD-WAN subnets currently routed into this node's TUN interface (e.g.
+    /// `192.168.31.0/24 dev moralink0`) so in-band `Channel::Control` candidate refreshes never
+    /// accept a peer LAN IP that would recursively loop back through TUN.
+    pub fn set_excluded_direct_cidrs(&self, cidrs: Vec<(Ipv4Addr, u8)>) {
+        *self
+            .excluded_direct_cidrs
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = cidrs;
+    }
+
+    /// Updates this node's latest local physical LAN + STUN-mapped direct candidates.
+    /// Whenever the candidate set changes, every live Relay session (inbound AND outbound)
+    /// is woken immediately to sync fresh candidates over `Channel::Control` and punch simultaneously.
+    pub fn set_local_candidates(&self, candidates: Vec<SocketAddr>) {
+        let mut cleaned: Vec<SocketAddr> = Vec::new();
+        for addr in candidates {
+            if !addr.ip().is_unspecified()
+                && !addr.ip().is_loopback()
+                && !is_overlay_virtual_addr(addr)
+                && !cleaned.contains(&addr)
+            {
+                cleaned.push(addr);
+            }
+        }
+        let changed = {
+            let mut guard = self
+                .local_candidates
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
+            if *guard == cleaned {
+                false
+            } else {
+                *guard = cleaned;
+                true
+            }
+        };
+        if !changed {
+            return;
+        }
+        let live = self.live_links.clone();
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let mut guard = live.lock().await;
+                let mut to_notify: Vec<Arc<Notify>> = Vec::new();
+                guard.retain(|_, ctrl| {
+                    let Some(ps) = ctrl.path_state.upgrade() else {
+                        return false;
+                    };
+                    let mut st = ps.write().unwrap_or_else(|e| e.into_inner());
+                    if st.kind == PeerPathKind::Relay {
+                        st.sync_candidates_pending = true;
+                        to_notify.push(ctrl.hint_notify.clone());
+                    }
+                    true
+                });
+                drop(guard);
+                for n in to_notify {
+                    n.notify_one();
+                }
+            });
+        }
     }
 
     pub fn local_addr(&self) -> SocketAddr {
@@ -2132,14 +3051,28 @@ impl PeerLinkEndpoint {
         self.accepted_rx.lock().await.recv().await
     }
 
-    /// Notifies all accepted active links on this endpoint that the host network changed.
+    /// Notifies ALL live links (both inbound accepted AND outbound initiated) on this endpoint
+    /// that the host network changed.
     pub async fn notify_network_changed(&self) {
-        let links: Vec<Arc<PeerLink>> = {
-            let active = self.active_links.lock().await;
-            active.values().map(|(l, _)| l.clone()).collect()
-        };
-        for link in links {
-            link.on_network_changed();
+        let mut to_notify: Vec<Arc<Notify>> = Vec::new();
+        {
+            let mut guard = self.live_links.lock().await;
+            guard.retain(|_, ctrl| {
+                let Some(ps) = ctrl.path_state.upgrade() else {
+                    return false;
+                };
+                let mut st = ps.write().unwrap_or_else(|e| e.into_inner());
+                st.failed_direct_backoff.clear();
+                st.missed_direct_probes = 0;
+                st.last_relay_rebind = None;
+                st.force_rebind_and_probe = true;
+                st.sync_candidates_pending = true;
+                to_notify.push(ctrl.hint_notify.clone());
+                true
+            });
+        }
+        for n in to_notify {
+            n.notify_one();
         }
     }
 
@@ -2175,6 +3108,9 @@ async fn run_endpoint_demux(
     stun_waiters: StunWaitersMap,
     session_senders: SessionSendersMap,
     active_links: ActiveLinksMap,
+    live_links: LiveLinksMap,
+    local_candidates: Arc<RwLock<Vec<SocketAddr>>>,
+    excluded_direct_cidrs: Arc<RwLock<Vec<(Ipv4Addr, u8)>>>,
     accepted_tx: mpsc::Sender<AcceptedPeerLink>,
 ) {
     let mut buf = vec![0u8; 65_535];
@@ -2289,6 +3225,9 @@ async fn run_endpoint_demux(
                                                             DEFAULT_IDLE_TIMEOUT,
                                                             Some(session_senders.clone()),
                                                             Some(Arc::downgrade(&active_links)),
+                                                            Some(Arc::downgrade(&live_links)),
+                                                            Some(local_candidates.clone()),
+                                                            Some(excluded_direct_cidrs.clone()),
                                                         ));
                                                         if !link.is_closed() {
                                                             active_links
@@ -3259,6 +4198,8 @@ mod tests {
             missed_direct_probes: 0,
             last_relay_rebind: None,
             force_rebind_and_probe: false,
+            sync_candidates_pending: false,
+            direct_socket: None,
         }
     }
 
@@ -4057,5 +4998,213 @@ mod tests {
 
         alice_ep.shutdown();
         bob_ep.shutdown();
+    }
+
+    #[test]
+    fn extra_overlay_cidrs_and_benchmarking_range_are_excluded() {
+        // Clash/Mihomo/sing-box TUN benchmarking range (198.18.0.0/15) is always excluded.
+        assert!(is_overlay_virtual_addr("198.18.0.1:40000".parse().unwrap()));
+        assert!(is_overlay_virtual_addr("198.19.255.254:40000".parse().unwrap()));
+        // IPv4-mapped IPv6 of an overlay address is also excluded.
+        assert!(is_overlay_virtual_ip("::ffff:198.18.0.1".parse().unwrap()));
+        assert!(is_overlay_virtual_ip("::ffff:10.123.45.4".parse().unwrap()));
+
+        // Dynamic co-resident overlay CIDRs (EasyTier, Docker, Hyper-V).
+        let prev = extra_overlay_cidrs();
+        set_extra_overlay_cidrs(vec![
+            (Ipv4Addr::new(10, 126, 126, 110), 24),
+            (Ipv4Addr::new(172, 17, 0, 1), 16),
+            // Loopback and /0 must be safely ignored.
+            (Ipv4Addr::new(127, 0, 0, 1), 8),
+            (Ipv4Addr::new(0, 0, 0, 0), 0),
+        ]);
+        assert!(is_overlay_virtual_addr("10.126.126.42:50000".parse().unwrap()));
+        assert!(is_overlay_virtual_addr("172.17.0.5:50000".parse().unwrap()));
+        assert!(!is_overlay_virtual_addr("192.168.31.110:45494".parse().unwrap()));
+        assert!(!is_overlay_virtual_addr("183.23.180.133:5654".parse().unwrap()));
+        assert!(!is_overlay_virtual_addr("127.0.0.1:16881".parse().unwrap()));
+        set_extra_overlay_cidrs(prev);
+    }
+
+    #[test]
+    fn merge_synced_candidates_prioritizes_fresh_endpoints_and_clears_stale_cooldowns() {
+        let t0 = Instant::now();
+        let relay: SocketAddr = "203.0.113.10:16881".parse().unwrap();
+        let mut st = make_test_path_state(relay, PeerPathKind::Relay, t0);
+        // Fill direct_candidates to capacity (16) with stale dead ports from earlier hours.
+        st.direct_candidates = (0..16)
+            .map(|i| SocketAddr::new(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1)), 40000 + i))
+            .collect();
+        let reused_addr = st.direct_candidates[0];
+        let _ = st.record_direct_failure(reused_addr, t0);
+        assert!(st.is_direct_in_cooldown(reused_addr, t0 + Duration::from_secs(6)));
+
+        let brand_new_a: SocketAddr = "183.23.180.133:5654".parse().unwrap();
+        let brand_new_b: SocketAddr = "183.23.228.107:5654".parse().unwrap();
+        let overlay_bad: SocketAddr = "198.18.0.1:5654".parse().unwrap();
+        let sdwan_excluded = [(Ipv4Addr::new(192, 168, 31, 0), 24)];
+        let sdwan_lan: SocketAddr = "192.168.31.110:49351".parse().unwrap();
+        let (had_new, ready) = st.merge_synced_candidates(
+            &[overlay_bad, sdwan_lan, brand_new_a, brand_new_b, reused_addr, relay],
+            &sdwan_excluded,
+            t0 + Duration::from_secs(6),
+        );
+
+        assert!(had_new);
+        assert_eq!(st.direct_candidates.len(), 16);
+        // Fresh endpoints jump to the front and never get crowded out by 16 stale entries.
+        assert_eq!(st.direct_candidates[0], brand_new_a);
+        assert_eq!(st.direct_candidates[1], brand_new_b);
+        assert!(!st.direct_candidates.contains(&overlay_bad));
+        assert!(!st.direct_candidates.contains(&sdwan_lan));
+        assert!(!st.direct_candidates.contains(&relay));
+        // Brand-new endpoints and refreshed >5s-old failed endpoint are ready to probe immediately.
+        assert!(ready.contains(&brand_new_a));
+        assert!(ready.contains(&brand_new_b));
+        assert!(ready.contains(&reused_addr));
+    }
+
+    #[tokio::test]
+    async fn in_band_control_refreshes_candidates_and_upgrades_relay_to_direct() {
+        let server_kp = NodeKeypair::generate();
+        let alice = Arc::new(NodeKeypair::generate());
+        let bob = Arc::new(NodeKeypair::generate());
+        let domain_id = "test.inband.sync";
+
+        // Discover a real non-loopback, non-overlay physical local IPv4 if present; otherwise skip gracefully.
+        let non_loopback_ip = ["106.12.251.52:3478", "223.5.5.5:53", "192.168.1.1:80"]
+            .into_iter()
+            .find_map(|probe| {
+                let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+                s.connect(probe).ok()?;
+                match s.local_addr().ok()? {
+                    SocketAddr::V4(v4)
+                        if !v4.ip().is_loopback()
+                            && !v4.ip().is_unspecified()
+                            && !is_overlay_virtual_ip(IpAddr::V4(*v4.ip())) =>
+                    {
+                        Some(*v4.ip())
+                    }
+                    _ => None,
+                }
+            });
+        let Some(local_ip) = non_loopback_ip else {
+            return;
+        };
+
+        let relay = RelayServer::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            domain_id,
+            server_kp.ed25519_public(),
+        )
+        .await
+        .unwrap();
+        let relay_addr = relay.local_addr();
+
+        let alice_ep = PeerLinkEndpoint::bind(
+            "0.0.0.0:0".parse().unwrap(),
+            alice.clone(),
+            domain_id,
+            server_kp.ed25519_public(),
+            LocalSovereigntyPolicy::unattended_server(),
+        )
+        .await
+        .unwrap();
+        let bob_ep = PeerLinkEndpoint::bind(
+            "0.0.0.0:0".parse().unwrap(),
+            bob.clone(),
+            domain_id,
+            server_kp.ed25519_public(),
+            LocalSovereigntyPolicy::unattended_server(),
+        )
+        .await
+        .unwrap();
+
+        let now = unix_now_secs();
+        let session_id = 0x5555_CAFE_BABE_0009;
+        let signed_ticket = SignedTicket::sign(
+            &CapabilityTicket {
+                tid: CapabilityTicket::new_tid(),
+                domain_id: domain_id.into(),
+                iss_ts: now,
+                exp_ts: now + 300,
+                src_node_id: alice.node_id(),
+                src_pubkey: alice.ed25519_public(),
+                actor_id: Some("acc_sync".into()),
+                key_id: Some("key_sync".into()),
+                dst_node_id: bob.node_id(),
+                target_asset_id: None,
+                caps: CapabilitySet::from_iter([Capability::Tun]),
+                allowed_targets: vec![],
+                allowed_actions: None,
+                confirm_required: false,
+                relay_max_bps: 0,
+            },
+            &server_kp,
+        )
+        .unwrap();
+        let signed_relay_ticket = SignedRelayTicket::sign(
+            &RelayTicket {
+                tid: RelayTicket::new_tid(),
+                domain_id: domain_id.into(),
+                session_id,
+                src_node_id: alice.node_id(),
+                dst_node_id: bob.node_id(),
+                iss_ts: now,
+                exp_ts: now + 300,
+                max_bps: 0,
+            },
+            &server_kp,
+        )
+        .unwrap();
+
+        // Start BOTH peers on Relay with ZERO initial direct_candidates!
+        bob_ep
+            .prepare_incoming(session_id, Some(relay_addr), Some(&signed_relay_ticket), vec![])
+            .await
+            .unwrap();
+        let alice_link = alice_ep
+            .connect(ConnectConfig {
+                session_id,
+                local_keys: alice.clone(),
+                remote_node_id: bob.node_id(),
+                remote_ed25519_pub: bob.ed25519_public(),
+                remote_x25519_pub: bob.x25519_public(),
+                direct_candidates: vec![],
+                relay_addr: Some(relay_addr),
+                signed_ticket,
+                signed_relay_ticket: Some(signed_relay_ticket),
+                is_ai_automation: false,
+                idle_timeout: Some(Duration::from_secs(30)),
+            })
+            .await
+            .unwrap();
+        let bob_accepted = tokio::time::timeout(Duration::from_secs(2), bob_ep.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(alice_link.path_snapshot().kind, PeerPathKind::Relay);
+
+        // Now dynamically discover fresh local endpoints on BOTH endpoints (simulating STUN refresh)
+        // WITHOUT reconnecting the PeerLink -> Channel::Control sync must upgrade Relay -> Direct!
+        let alice_direct = SocketAddr::new(IpAddr::V4(local_ip), alice_ep.local_addr().port());
+        let bob_direct = SocketAddr::new(IpAddr::V4(local_ip), bob_ep.local_addr().port());
+        alice_ep.set_local_candidates(vec![alice_direct]);
+        bob_ep.set_local_candidates(vec![bob_direct]);
+
+        let snap = alice_link.wait_for_direct(Duration::from_secs(3)).await;
+        assert_eq!(
+            snap.kind,
+            PeerPathKind::Direct,
+            "expected in-band Channel::Control candidate sync to upgrade Relay -> Direct, got {snap:?}"
+        );
+
+        let bob_snap = bob_accepted.link.wait_for_direct(Duration::from_secs(2)).await;
+        assert_eq!(bob_snap.kind, PeerPathKind::Direct);
+
+        alice_link.close().await;
+        alice_ep.shutdown();
+        bob_ep.shutdown();
+        relay.shutdown();
     }
 }

@@ -22,5 +22,6 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 astmora-control-server = { path = "../../crates/control-server" }
+libc.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true
