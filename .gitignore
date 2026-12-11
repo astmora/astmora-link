@@ -48,3 +48,7 @@ oh_modules/
 *.keystore
 .pi/
 .DS_Store
+
+# Python bytecode caches
+**/__pycache__/
+*.pyc
